@@ -1,0 +1,1312 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>KS Width Collector</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #1a1a2e; }
+
+    #map { position: absolute; inset: 0; z-index: 1; }
+
+    /* Top bar */
+    #topbar {
+      position: fixed; top: 0; left: 0; right: 0; z-index: 1000;
+      background: rgba(255,255,255,0.97); backdrop-filter: blur(8px);
+      padding: 10px 12px; display: flex; align-items: center; gap: 8px;
+      border-bottom: 1px solid #e0e0e0; box-shadow: 0 2px 12px rgba(0,0,0,0.12);
+    }
+    #topbar h1 { font-size: 14px; font-weight: 700; color: #1a1a2e; flex: 1; white-space: nowrap; }
+
+    .btn {
+      padding: 7px 13px; border: none; border-radius: 20px; font-size: 12px;
+      font-weight: 600; cursor: pointer; white-space: nowrap; transition: all 0.15s;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .btn:active { transform: scale(0.96); }
+    .btn-primary { background: #2196F3; color: white; }
+    .btn-success { background: #43A047; color: white; }
+    .btn-warning { background: #F57C00; color: white; }
+    .btn-outline { background: white; color: #333; border: 1px solid #ccc; }
+    .btn-danger  { background: #E53935; color: white; }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+    /* GPS chip */
+    #gpsChip {
+      display: flex; align-items: center; gap: 5px;
+      font-size: 11px; font-weight: 600; color: #555;
+      background: #f5f5f5; border-radius: 12px; padding: 4px 9px;
+      white-space: nowrap;
+    }
+    #gpsDot { width: 8px; height: 8px; border-radius: 50%; background: #bbb; flex-shrink: 0; }
+    #gpsChip.searching #gpsDot { background: #FF9800; animation: blink 0.8s infinite; }
+    #gpsChip.active    #gpsDot { background: #43A047; animation: blink 2s   infinite; }
+    @keyframes blink { 0%,100% { opacity:1 } 50% { opacity:0.3 } }
+
+    /* Floating locate button */
+    #locateBtn {
+      position: fixed; top: 60px; right: 12px; z-index: 900;
+      width: 46px; height: 46px; border-radius: 23px; border: none;
+      background: white; box-shadow: 0 2px 14px rgba(0,0,0,0.22);
+      font-size: 22px; cursor: pointer; display: flex; align-items: center; justify-content: center;
+      transition: background 0.2s; -webkit-tap-highlight-color: transparent;
+    }
+    #locateBtn.on { background: #2196F3; }
+
+    /* Off-road banner */
+    #offRoad {
+      position: fixed; top: 60px; left: 12px; right: 70px; z-index: 900;
+      background: #E65100; color: white; padding: 7px 14px; border-radius: 10px;
+      font-size: 12px; font-weight: 700; display: none;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.25);
+    }
+
+    /* ── Bottom panel ── */
+    #panel {
+      position: fixed; bottom: 0; left: 0; right: 0; z-index: 1000;
+      background: white; border-radius: 18px 18px 0 0;
+      box-shadow: 0 -4px 24px rgba(0,0,0,0.18);
+      transform: translateY(100%); transition: transform 0.3s cubic-bezier(0.4,0,0.2,1);
+      max-height: 68vh; overflow-y: auto;
+    }
+    #panel.open { transform: translateY(0); }
+
+    #panelHandle {
+      display: flex; justify-content: center; padding: 12px 0 6px; cursor: pointer;
+    }
+    #panelHandle div { width: 38px; height: 4px; background: #e0e0e0; border-radius: 2px; }
+
+    #panelContent { padding: 0 16px 32px; }
+
+    .p-id-badge {
+      display: inline-block; font-size: 10px; font-weight: 800;
+      padding: 3px 9px; border-radius: 10px; color: white; margin-bottom: 6px;
+      letter-spacing: 0.3px;
+    }
+    #pRoadName { font-size: 17px; font-weight: 700; color: #1a1a2e; margin-bottom: 3px; line-height: 1.2; }
+    #pMeta     { font-size: 12px; color: #777; margin-bottom: 14px; }
+
+    #widgetRow {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 14px;
+    }
+    .widget-card {
+      background: #f7f7f7; border-radius: 12px; padding: 12px 14px;
+    }
+    .widget-card .wc-label { font-size: 10px; color: #999; text-transform: uppercase; letter-spacing: 0.6px; margin-bottom: 3px; }
+    .widget-card .wc-val  { font-size: 22px; font-weight: 800; color: #1a1a2e; line-height: 1; }
+    .widget-card .wc-unit { font-size: 11px; color: #aaa; }
+
+    #actionRow { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; margin-bottom: 10px; }
+    #actionRow .btn { border-radius: 12px; padding: 11px 4px; font-size: 12px; text-align: center; }
+
+    #pRemarks { font-size: 11px; color: #999; font-style: italic; margin-top: 6px; min-height: 16px; }
+
+    #logSection { margin-top: 16px; border-top: 1px solid #f0f0f0; padding-top: 14px; }
+    #logSection .log-hdr {
+      font-size: 10px; font-weight: 700; color: #aaa; text-transform: uppercase;
+      letter-spacing: 0.6px; margin-bottom: 8px;
+    }
+    .log-item {
+      padding: 9px 0; border-bottom: 1px solid #f5f5f5;
+      display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 8px;
+    }
+    .log-dist { font-size: 11px; color: #999; }
+    .log-desc { font-size: 12px; color: #444; }
+    .log-width { font-size: 16px; font-weight: 800; color: #1a1a2e; }
+
+    /* ── Width change modal ── */
+    #modalOverlay {
+      position: fixed; inset: 0; z-index: 2000;
+      background: rgba(0,0,0,0.5); display: none; align-items: flex-end;
+    }
+    #modalOverlay.open { display: flex; }
+    #modal {
+      background: white; border-radius: 20px 20px 0 0; width: 100%;
+      padding: 22px 20px 36px; animation: slideUp 0.28s cubic-bezier(0.4,0,0.2,1);
+    }
+    @keyframes slideUp { from { transform:translateY(100%) } to { transform:translateY(0) } }
+    #modal h2     { font-size: 18px; font-weight: 800; margin-bottom: 2px; color: #1a1a2e; }
+    #modal .sub   { font-size: 12px; color: #888; margin-bottom: 18px; }
+    .fg           { margin-bottom: 16px; }
+    .fg label     { display: block; font-size: 11px; font-weight: 700; color: #666; margin-bottom: 6px; text-transform: uppercase; letter-spacing: 0.5px; }
+    .fg input     { width: 100%; padding: 13px 14px; border: 1.5px solid #e0e0e0; border-radius: 11px; font-size: 16px; outline: none; font-family: inherit; }
+    .fg input:focus { border-color: #2196F3; }
+    #modalBtns    { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 6px; }
+    #modalBtns .btn { border-radius: 13px; padding: 14px; font-size: 15px; }
+
+    /* ── Road list modal ── */
+    #roadSelectOverlay {
+      position: fixed; inset: 0; z-index: 2000;
+      background: rgba(0,0,0,0.5); display: none; align-items: flex-end;
+    }
+    #roadSelectOverlay.open { display: flex; }
+    #roadSelectInner {
+      background: white; border-radius: 20px 20px 0 0; width: 100%;
+      max-height: 72vh; overflow-y: auto; padding: 20px 16px 32px;
+      animation: slideUp 0.28s cubic-bezier(0.4,0,0.2,1);
+    }
+    #roadSelectInner h2 { font-size: 16px; font-weight: 800; margin-bottom: 12px; }
+    #roadSearch {
+      width: 100%; padding: 10px 14px; border: 1.5px solid #e0e0e0; border-radius: 11px;
+      font-size: 14px; margin-bottom: 10px; outline: none; font-family: inherit;
+    }
+    #roadSearch:focus { border-color: #2196F3; }
+    .rsi {
+      padding: 11px 10px; border-radius: 9px; margin-bottom: 2px;
+      display: flex; justify-content: space-between; align-items: center;
+      cursor: pointer; -webkit-tap-highlight-color: transparent;
+    }
+    .rsi:hover, .rsi.active { background: #E3F2FD; }
+    .rsi-name  { font-size: 13px; font-weight: 700; color: #1a1a2e; }
+    .rsi-meta  { font-size: 11px; color: #888; margin-top: 1px; }
+    .rsi-width { font-size: 15px; font-weight: 800; }
+
+    /* ── Toast ── */
+    #toast {
+      position: fixed; bottom: 96px; left: 50%; transform: translateX(-50%);
+      background: rgba(20,20,30,0.88); color: white; padding: 9px 18px;
+      border-radius: 22px; font-size: 13px; font-weight: 600;
+      z-index: 3000; opacity: 0; transition: opacity 0.25s; pointer-events: none;
+      white-space: nowrap; max-width: 90vw; text-align: center;
+    }
+    #toast.show { opacity: 1; }
+
+    /* Surveyor icon rendered via JS divIcon */
+
+    /* Width-change map dot */
+    .wc-dot {
+      width: 13px; height: 13px; border-radius: 50%;
+      border: 2px solid white; background: #FF5722;
+      box-shadow: 0 1px 5px rgba(0,0,0,0.4);
+    }
+
+    /* Leaflet tooltip overrides */
+    .leaflet-tooltip { font-size: 11px; }
+    /* ── Building modal segment buttons ── */
+    #bldModal .seg-row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 0; }
+    #bldModal .sb {
+      padding: 7px 11px; border: 1.5px solid #e0e0e0; border-radius: 20px;
+      background: white; font-size: 12px; font-weight: 600; cursor: pointer; color: #555;
+      -webkit-tap-highlight-color: transparent;
+    }
+    #bldModal .sb.on { border-color: #1565C0; background: #E3F2FD; color: #1565C0; }
+    #bldModal .bfg { margin-bottom: 14px; }
+    #bldModal .bfg label { display: block; font-size: 10px; font-weight: 700; color: #888;
+      text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 7px; }
+    #bldModal .bfg input { width: 100%; padding: 11px 14px; border: 1.5px solid #e0e0e0;
+      border-radius: 11px; font-size: 16px; outline: none; font-family: inherit; }
+    #bldModal .bfg input:focus { border-color: #2196F3; }
+    #bldModal .bfg textarea { width: 100%; padding: 11px 14px; border: 1.5px solid #e0e0e0;
+      border-radius: 11px; font-size: 14px; outline: none; font-family: inherit; height: 68px; resize: none; }
+
+    /* Building dot on map */
+    .bld-dot {
+      width: 14px; height: 14px; border-radius: 3px;
+      border: 2px solid white; background: #7B1FA2;
+      box-shadow: 0 1px 5px rgba(0,0,0,0.4);
+    }
+
+  </style>
+</head>
+<body>
+
+<!-- LOGIN OVERLAY -->
+<div id="loginOverlay" style="
+  position:fixed;inset:0;z-index:9999;
+  background:linear-gradient(145deg,#0d1b4b 0%,#1565C0 60%,#0288D1 100%);
+  display:flex;flex-direction:column;align-items:center;justify-content:center;
+  padding:24px;
+">
+  <div style="font-size:52px;margin-bottom:12px">🛣️</div>
+  <div style="color:white;font-size:22px;font-weight:800;margin-bottom:4px;letter-spacing:-0.3px">KS Width Collector</div>
+  <div style="color:rgba(255,255,255,0.6);font-size:13px;margin-bottom:32px">Katwaria Sarai · Road Width Survey</div>
+
+  <div style="background:white;border-radius:22px;padding:26px 22px;width:100%;max-width:390px;box-shadow:0 16px 48px rgba(0,0,0,0.3)">
+    <div style="font-size:15px;font-weight:800;color:#1a1a2e;margin-bottom:18px">Surveyor Login</div>
+
+    <div style="margin-bottom:14px">
+      <label style="display:block;font-size:10px;font-weight:800;color:#888;text-transform:uppercase;letter-spacing:0.6px;margin-bottom:6px">Full Name</label>
+      <input id="loginName" type="text" autocomplete="name" placeholder="e.g. Ravi Kumar"
+        style="width:100%;padding:13px 14px;border:1.5px solid #e0e0e0;border-radius:11px;font-size:16px;outline:none;font-family:inherit;-webkit-appearance:none"
+        onkeydown="if(event.key==='Enter')document.getElementById('loginId').focus()">
+    </div>
+
+    <div style="margin-bottom:22px">
+      <label style="display:block;font-size:10px;font-weight:800;color:#888;text-transform:uppercase;letter-spacing:0.6px;margin-bottom:6px">Surveyor ID</label>
+      <input id="loginId" type="text" autocomplete="off" placeholder="e.g. KS-S-001"
+        style="width:100%;padding:13px 14px;border:1.5px solid #e0e0e0;border-radius:11px;font-size:16px;outline:none;font-family:inherit;-webkit-appearance:none;text-transform:uppercase"
+        onkeydown="if(event.key==='Enter')doLogin()">
+    </div>
+
+    <button onclick="doLogin()" style="
+      width:100%;padding:15px;
+      background:linear-gradient(135deg,#1565C0,#0288D1);
+      color:white;border:none;border-radius:13px;
+      font-size:16px;font-weight:800;cursor:pointer;
+      box-shadow:0 4px 16px rgba(21,101,192,0.35);
+      letter-spacing:0.2px;
+    ">Start Survey →</button>
+
+    <div id="loginErr" style="color:#E53935;font-size:12px;font-weight:600;text-align:center;margin-top:10px;min-height:16px"></div>
+  </div>
+
+  <div style="color:rgba(255,255,255,0.4);font-size:11px;margin-top:22px;text-align:center;line-height:1.6">
+    62 roads · DDA Phase 1 &amp; 2 · Katwaria village<br>
+    <span id="returnGreeting" style="display:none;color:rgba(255,255,255,0.55)"></span>
+  </div>
+</div>
+
+
+<!-- Top bar -->
+<div id="topbar">
+  <h1>🛣️ KS Width Collector</h1>
+  <div id="survChip" style="display:none;font-size:11px;font-weight:700;color:#1565C0;background:#E3F2FD;padding:4px 9px;border-radius:10px;white-space:nowrap;max-width:100px;overflow:hidden;text-overflow:ellipsis"></div>
+  <div id="gpsChip">
+    <div id="gpsDot"></div>
+    <span id="gpsText">GPS off</span>
+  </div>
+  <button class="btn btn-outline" onclick="openRoadSelect()" title="Select road">📋</button>
+  <button class="btn btn-success" onclick="exportData()" title="Export">⬇ Export</button>
+</div>
+
+<div id="map"></div>
+
+<!-- Floating locate button -->
+<button id="locateBtn" onclick="toggleLocate()" title="Locate me on road">📍</button>
+
+<!-- Off-road warning -->
+<div id="offRoad">⚠️ GPS too far from any road</div>
+
+<!-- Bottom panel -->
+<div id="panel">
+  <div id="panelHandle" onclick="togglePanel()"><div></div></div>
+  <div id="panelContent">
+    <span id="pBadge" class="p-id-badge" style="background:#9E9E9E">—</span>
+    <div id="pRoadName">Tap a road or use 📍 Locate Me</div>
+    <div id="pMeta">—</div>
+
+    <div id="widgetRow">
+      <div class="widget-card">
+        <div class="wc-label">Width at position</div>
+        <div><span class="wc-val" id="pWidth">—</span> <span class="wc-unit">m</span></div>
+      </div>
+      <div class="widget-card">
+        <div class="wc-label">Dist from start</div>
+        <div><span class="wc-val" id="pDist" style="font-size:18px">—</span> <span class="wc-unit">m</span></div>
+      </div>
+    </div>
+
+    <div id="actionRow">
+      <button class="btn btn-success" onclick="confirmWidth()">✓ Width OK</button>
+      <button class="btn btn-warning" onclick="openWidthModal()">✎ Change Width</button>
+      <button class="btn btn-primary" onclick="openBuildingModal()">🏘 Building</button>
+    </div>
+
+    <!-- Lock bar: shown when surveyor has manually locked a road -->
+    <div id="lockBar" style="
+      display:none;align-items:center;gap:8px;
+      background:#FFF3E0;border-radius:10px;
+      padding:9px 13px;margin-bottom:8px;
+    ">
+      <span style="font-size:14px;flex-shrink:0">🔒</span>
+      <div style="flex:1;min-width:0">
+        <div style="font-size:10px;color:#BF360C;font-weight:800;text-transform:uppercase;letter-spacing:0.4px">Locked road</div>
+        <div id="lockLabel" style="font-size:12px;font-weight:700;color:#E65100;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></div>
+      </div>
+      <button onclick="unlockRoad()" style="
+        background:#E65100;color:white;border:none;border-radius:8px;
+        padding:5px 10px;font-size:11px;font-weight:800;cursor:pointer;white-space:nowrap;
+        flex-shrink:0;
+      ">Unlock 🔓</button>
+    </div>
+
+    <!-- Wrong road override button -->
+    <button onclick="openNearbyModal()" id="wrongRoadBtn" style="
+      display:none;width:100%;padding:10px;margin-bottom:10px;
+      background:none;border:1.5px dashed #ccc;border-radius:10px;
+      font-size:12px;font-weight:700;color:#666;cursor:pointer;
+      -webkit-tap-highlight-color:transparent;
+    ">📍 Snapped to wrong road? Fix it</button>
+
+    <div id="pRemarks"></div>
+
+    <div id="logSection">
+      <div class="log-hdr">Width changes — this road</div>
+      <div id="logList"><div style="font-size:12px;color:#bbb;padding:6px 0">None recorded yet</div></div>
+    </div>
+  </div>
+</div>
+
+<!-- Width-change modal -->
+<div id="modalOverlay" onclick="closeModal(event)">
+  <div id="modal" onclick="event.stopPropagation()">
+    <h2>Record Width Change</h2>
+    <div class="sub">At <strong id="modalDist">—</strong> m from road start</div>
+    <div class="fg">
+      <label>New Width (metres)</label>
+      <input type="number" id="newWidthInput" step="0.25" min="0.5" max="20" placeholder="e.g. 3.5" inputmode="decimal">
+    </div>
+    <div class="fg">
+      <label>Note (optional)</label>
+      <input type="text" id="noteInput" placeholder="e.g. Narrows after junction">
+    </div>
+    <div id="modalBtns">
+      <button class="btn btn-outline" onclick="closeModal()">Cancel</button>
+      <button class="btn btn-primary" onclick="saveWidthChange()">Save Change</button>
+    </div>
+  </div>
+</div>
+
+<!-- Road select modal -->
+<div id="roadSelectOverlay" onclick="closeRoadSelect(event)">
+  <div id="roadSelectInner" onclick="event.stopPropagation()">
+    <h2>Select Road</h2>
+    <input type="text" id="roadSearch" placeholder="Search by name, ID, or zone…" oninput="renderRoadList(this.value)">
+    <div id="roadList"></div>
+  </div>
+</div>
+
+
+<!-- Building data modal -->
+<div id="bldOverlay" onclick="closeBldModal(event)" style="
+  position:fixed;inset:0;z-index:2000;
+  background:rgba(0,0,0,0.5);display:none;align-items:flex-end;
+">
+  <div id="bldModal" onclick="event.stopPropagation()" style="
+    background:white;border-radius:20px 20px 0 0;width:100%;
+    padding:20px 18px 36px;max-height:88vh;overflow-y:auto;
+    animation:slideUp 0.28s cubic-bezier(0.4,0,0.2,1);
+  ">
+    <h2 style="font-size:17px;font-weight:800;margin-bottom:2px;color:#1a1a2e">🏘 Record Building Data</h2>
+    <div style="font-size:12px;color:#888;margin-bottom:18px">At <strong id="bldDist">—</strong> m · <span id="bldRoadName">—</span></div>
+
+    <div class="bfg">
+      <label>Side of Road</label>
+      <div class="seg-row" id="sg-zside">
+        <button class="sb on" onclick="bldSeg(this,'sg-zside')">Left</button>
+        <button class="sb"    onclick="bldSeg(this,'sg-zside')">Right</button>
+        <button class="sb"    onclick="bldSeg(this,'sg-zside')">Both</button>
+      </div>
+    </div>
+
+    <div class="bfg">
+      <label>Floors (most common)</label>
+      <input type="number" id="bld-floors" min="1" max="20" placeholder="e.g. 3" inputmode="numeric">
+    </div>
+
+    <div class="bfg">
+      <label>Ground Floor Use</label>
+      <div class="seg-row" id="sg-zgf">
+        <button class="sb on" onclick="bldSeg(this,'sg-zgf')">Residential</button>
+        <button class="sb"    onclick="bldSeg(this,'sg-zgf')">Commercial</button>
+        <button class="sb"    onclick="bldSeg(this,'sg-zgf')">Institutional</button>
+        <button class="sb"    onclick="bldSeg(this,'sg-zgf')">Vacant</button>
+      </div>
+    </div>
+
+    <div class="bfg">
+      <label>Upper Floor Use</label>
+      <div class="seg-row" id="sg-zuf">
+        <button class="sb on" onclick="bldSeg(this,'sg-zuf')">Residential</button>
+        <button class="sb"    onclick="bldSeg(this,'sg-zuf')">Commercial</button>
+        <button class="sb"    onclick="bldSeg(this,'sg-zuf')">Mixed</button>
+        <button class="sb"    onclick="bldSeg(this,'sg-zuf')">Same as GF</button>
+      </div>
+    </div>
+
+    <div class="bfg">
+      <label>Structure Type</label>
+      <div class="seg-row" id="sg-zst">
+        <button class="sb on" onclick="bldSeg(this,'sg-zst')">Pucca</button>
+        <button class="sb"    onclick="bldSeg(this,'sg-zst')">Semi-pucca</button>
+        <button class="sb"    onclick="bldSeg(this,'sg-zst')">Kutcha</button>
+      </div>
+    </div>
+
+    <div class="bfg">
+      <label>Condition</label>
+      <div class="seg-row" id="sg-zco">
+        <button class="sb" onclick="bldSeg(this,'sg-zco')">Good</button>
+        <button class="sb on" onclick="bldSeg(this,'sg-zco')">Fair</button>
+        <button class="sb" onclick="bldSeg(this,'sg-zco')">Poor</button>
+      </div>
+    </div>
+
+    <div class="bfg">
+      <label>Roof Type</label>
+      <div class="seg-row" id="sg-zro">
+        <button class="sb on" onclick="bldSeg(this,'sg-zro')">Flat</button>
+        <button class="sb"    onclick="bldSeg(this,'sg-zro')">Sloped</button>
+      </div>
+    </div>
+
+    <div class="bfg">
+      <label>Setback from Road Edge</label>
+      <div class="seg-row" id="sg-zsb">
+        <button class="sb on" onclick="bldSeg(this,'sg-zsb')">None</button>
+        <button class="sb"    onclick="bldSeg(this,'sg-zsb')">Small (1–2m)</button>
+        <button class="sb"    onclick="bldSeg(this,'sg-zsb')">Large (&gt;2m)</button>
+      </div>
+    </div>
+
+    <div class="bfg">
+      <label>Notes</label>
+      <textarea id="bld-note" placeholder="e.g. DDA flats, shop fronts, encroachments…"></textarea>
+    </div>
+
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:4px;">
+      <button class="btn btn-outline" style="border-radius:13px;padding:14px;font-size:15px;" onclick="closeBldModal()">Cancel</button>
+      <button class="btn btn-primary" style="border-radius:13px;padding:14px;font-size:15px;" onclick="saveBldEntry()">Save Building</button>
+    </div>
+  </div>
+</div>
+
+<!-- Toast -->
+<div id="toast"></div>
+
+<script>
+// ============================================================
+// EMBEDDED GeoJSON  (62 roads, KS-R-001 to KS-R-062)
+// ============================================================
+const ROADS_SOURCE = {"type":"FeatureCollection","features":[{"type":"Feature","properties":{"road_name":"DDA Phase 2 Main Road","zone":"DDA Phase 2","width_m":7.5,"road_type":"Main Road","remarks":"Road starts with 7.5 m and narrows","road_id":"KS-R-001"},"geometry":{"type":"LineString","coordinates":[[77.18338876962663,28.54162095915214],[77.18345716595651,28.541706961908265],[77.18352958559991,28.54180828013362],[77.18359261751176,28.541891926502043],[77.18362346291543,28.541926091901022],[77.18374416232109,28.542094562499507],[77.18381792306901,28.542208839605227],[77.18389838933946,28.542327829037195],[77.18401908874513,28.542490408439814]]}},{"type":"Feature","properties":{"road_name":"DDA Phase 2 Lane 1","zone":"DDA Phase 2","width_m":3.5,"road_type":"Main Road","remarks":"Road behind park lot of cars parked on the road covering 30% of roads","road_id":"KS-R-002"},"geometry":{"type":"LineString","coordinates":[[77.18362346291543,28.541926091901022],[77.18370392918587,28.541843623677682],[77.18388497829439,28.541628027874463],[77.18402579426765,28.54145366591856],[77.18410491943361,28.541326428633464],[77.1841424703598,28.54121332869546],[77.18411263078453,28.541156484149525]]}},{"type":"Feature","properties":{"road_name":"DDA Phase 2 Lane 2","zone":"DDA Phase 2","width_m":3.5,"road_type":"Internal Lane","remarks":"Lane 2 2 different parks on this lane, lane starts with 5 m and then narrows to 3.5 m","road_id":"KS-R-003"},"geometry":{"type":"LineString","coordinates":[[77.18427792191507,28.541054281702213],[77.18439057469368,28.541215684945403],[77.1844106912613,28.541244549002986],[77.18437112867832,28.541313469271717],[77.1842846274376,28.541436583143845],[77.1841860562563,28.54155498438752],[77.18414515256883,28.5416174247908],[77.18408882617952,28.541672207378298],[77.18402579426765,28.54173994924816],[77.1839614212513,28.541811225429413],[77.18393661081791,28.541848925208253],[77.18391582369806,28.54188073438617],[77.18388095498085,28.541938462128957],[77.18384876847267,28.5419855867935],[77.18381255865098,28.542028588031492],[77.18374416232109,28.542094562499507]]}},{"type":"Feature","properties":{"road_name":"DDA Phase 2 Lane 3","zone":"DDA Phase 2","width_m":3.5,"road_type":"Internal Lane","remarks":"DDA lane 3 starts range 4 to 3.5 m","road_id":"KS-R-004"},"geometry":{"type":"LineString","coordinates":[[77.18381255865098,28.542028588031492],[77.1839600801468,28.541994422665745],[77.18414381146432,28.541948476121934],[77.18427792191507,28.54190842014432],[77.1843919157982,28.541891926502043],[77.18443483114243,28.541883679679927],[77.18462459743023,28.541840678382776],[77.18470640480518,28.541824773789],[77.18485593795778,28.54210163119005]]}},{"type":"Feature","properties":{"road_name":"DDA Phase 2 Lane 3 Extension","zone":"DDA Phase 2","width_m":3,"road_type":"Internal Lane","remarks":"Continuation of lane 3 but narrowed","road_id":"KS-R-005"},"geometry":{"type":"LineString","coordinates":[[77.18485593795778,28.54210163119005],[77.1847299,28.5421535],[77.18463901430368,28.542193229595515],[77.1845931,28.5422136]]}},{"type":"Feature","properties":{"road_name":"DDA Phase 2 Lane 5 Extension","zone":"DDA Phase 2","width_m":2,"road_type":"Internal Lane","remarks":"Lane 5 part of it connecting to lane 3","road_id":"KS-R-006"},"geometry":{"type":"LineString","coordinates":[[77.18422025442125,28.542420899885336],[77.18438655138017,28.542330185262205],[77.1845931,28.5422136]]}},{"type":"Feature","properties":{"road_name":"DDA Phase 2 Lane 5","zone":"DDA Phase 2","width_m":3.5,"road_type":"Internal Lane","remarks":"connecting the broader road near the boundary of katwaria near dda","road_id":"KS-R-007"},"geometry":{"type":"LineString","coordinates":[[77.18422025442125,28.542420899885336],[77.18401908874513,28.542490408439814]]}},{"type":"Feature","properties":{"road_name":"DDA Phase 2 Lane 4","zone":"DDA Phase 2","width_m":3.5,"road_type":"Internal Lane","remarks":"Lane 4 DDA","road_id":"KS-R-008"},"geometry":{"type":"LineString","coordinates":[[77.18381792306901,28.542208839605227],[77.18383602797986,28.542202949035797],[77.18405663967134,28.542145221437966],[77.18420214951038,28.542112234224987],[77.1842296421528,28.542104576477627],[77.18455485999586,28.54202740991562]]}},{"type":"Feature","properties":{"road_name":"DDA Phase 2 Lane 3 Sub Lane","zone":"DDA Phase 2","width_m":2.5,"road_type":"Other","remarks":"Minor lane connecting lane 3 and connecting lane 4 at 2 points","road_id":"KS-R-009"},"geometry":{"type":"LineString","coordinates":[[77.18443483114243,28.541883679679927],[77.184446901083,28.5418989952062],[77.18449383974077,28.54194788706354],[77.18454010784626,28.542009738175913],[77.18455485999586,28.54202740991562],[77.18456424772741,28.542042725420977],[77.18457698822023,28.542063342443882],[77.18459643423559,28.542090439096462],[77.18465745449068,28.542172318069458],[77.18455150723459,28.54221590828811],[77.18448713421823,28.542233579993237],[77.18443214893342,28.542253607922145],[77.18435704708101,28.542273635847216],[77.18431815505028,28.54225478603548],[77.18420214951038,28.542112234224987]]}},{"type":"Feature","properties":{"road_name":"DDA Phase 2 Lane 2 Sub Lane B","zone":"DDA Phase 2","width_m":2.5,"road_type":"Other","remarks":"Running parallel to lane 2 and covering a making a boundary for the park between 2","road_id":"KS-R-010"},"geometry":{"type":"LineString","coordinates":[[77.1839614212513,28.541811225429413],[77.1841397881508,28.541774114696423],[77.18425780534744,28.541748196081524],[77.18440532684328,28.541710496266603],[77.18455418944359,28.541644521558062],[77.18459174036981,28.541629795054995],[77.18466214835645,28.541630973175295],[77.18470036983491,28.541625671633756],[77.18475200235845,28.541620370091938]]}},{"type":"Feature","properties":{"road_name":"DDA Phase 2 Lane 2 Sub Lane A","zone":"DDA Phase 2","width_m":3,"road_type":"Other","remarks":"Minor lane connecting 2a and 2","road_id":"KS-R-011"},"geometry":{"type":"LineString","coordinates":[[77.18455418944359,28.541644521558062],[77.1845394,28.5416021],[77.184518,28.5415503],[77.1845139,28.5415498],[77.18447238206865,28.541532600082995],[77.18439728021623,28.541430103469942],[77.18442946672441,28.541357059845776],[77.1845069,28.5412156]]}},{"type":"Feature","properties":{"road_name":"DDA Phase 2 Lane 2 Sub Lane D","zone":"DDA Phase 2","width_m":2,"road_type":"Other","remarks":"Subsidiary of lane 2","road_id":"KS-R-012"},"geometry":{"type":"LineString","coordinates":[[77.1844106912613,28.541244549002986],[77.1845069,28.5412156],[77.1846252679825,28.54118387556668],[77.18468427658081,28.541175628689146],[77.18485191464426,28.541106119267138]]}},{"type":"Feature","properties":{"road_name":"DDA Phase 2 Mandir Road","zone":"DDA Phase 2","width_m":3.5,"road_type":"Other","remarks":"Minor lane dda phase 2 next to mandir","road_id":"KS-R-013"},"geometry":{"type":"LineString","coordinates":[[77.18464806675911,28.54083750615437],[77.18470707535745,28.540917618908786],[77.18479961156847,28.541031897291305],[77.18483716249467,28.54108137861433],[77.18486398458482,28.541123791158416],[77.18492567539217,28.541258097435446]]}},{"type":"Feature","properties":{"road_name":"DDA Phase 2 Lane 2 Sub Lane C","zone":"DDA Phase 2","width_m":2.5,"road_type":"Other","remarks":"Minor lane connecting mandir lane and lane 2","road_id":"KS-R-014"},"geometry":{"type":"LineString","coordinates":[[77.18492567539217,28.541258097435446],[77.18483984470367,28.541298153660332],[77.18474864959718,28.541331141128236],[77.1846548,28.5413618],[77.18461020323493,28.541393620207383],[77.184526,28.5414537],[77.1845139,28.5415498]]}},{"type":"Feature","properties":{"road_name":"DDA Phase 2 Lane 2 Sub Lane E","zone":"DDA Phase 2","width_m":2,"road_type":"Other","remarks":"Minor connection between lane 2 and 3","road_id":"KS-R-015"},"geometry":{"type":"LineString","coordinates":[[77.18475200235845,28.541620370091938],[77.18482308089733,28.54173229147375],[77.18470651476052,28.541824977369153]]}},{"type":"Feature","properties":{"road_name":"DDA Phase 2 Lane 2 Sub Lane F","zone":"DDA Phase 2","width_m":1.75,"road_type":"Other","remarks":"Minor lane covering a common parking area","road_id":"KS-R-016"},"geometry":{"type":"LineString","coordinates":[[77.18475200235845,28.541620370091938],[77.18475066125393,28.541560874993205],[77.18473456799985,28.541485475215836],[77.18470439314844,28.541422445673017],[77.18466684222223,28.541357648907457]]}},{"type":"Feature","properties":{"road_name":"DDA Phase 2 Temple Boundary Lane","zone":"DDA Phase 2","width_m":2.5,"road_type":"Other","remarks":"The lane has multiple width starting at 3 m mid way 2 m and end at 5 m mostly, a garage is there and mechanic shop is there and opposite to isi gate","road_id":"KS-R-017"},"geometry":{"type":"LineString","coordinates":[[77.18492567539217,28.541258097435446],[77.18498736619951,28.541222753694928],[77.18504905700684,28.541161491183306],[77.18506515026094,28.541071953602216],[77.18497127294542,28.54090701575362],[77.18489348888399,28.540732652604326]]}},{"type":"Feature","properties":{"road_name":"KS Main Road","zone":"Katwaria","width_m":2.5,"road_type":"Internal Lane","remarks":"Katwaria main lane 1","road_id":"KS-R-018"},"geometry":{"type":"LineString","coordinates":[[77.18539506196977,28.540473463605785],[77.18559354543687,28.540895234468845],[77.18571424484253,28.541097872383496],[77.1857900172472,28.54126987867964],[77.18574106693269,28.541430103469942],[77.1856874227524,28.541533778204418],[77.18568675220013,28.54164275437781]]}},{"type":"Feature","properties":{"road_name":"KS Central Sub Lane 4","zone":"Katwaria","width_m":1,"road_type":"Other","remarks":"Minor lane sub 1 m","road_id":"KS-R-019"},"geometry":{"type":"LineString","coordinates":[[77.18557141721249,28.541544381296504],[77.1855634,28.5414755],[77.1855737,28.5414361],[77.1855733,28.5413926],[77.1855711,28.5413496],[77.1855632,28.5413306]]}},{"type":"Feature","properties":{"road_name":"KS Central Sub Lane 2","zone":"Katwaria","width_m":1.75,"road_type":"Other","remarks":"Sub of katwaria lane lowest 0.5 m to widest 1.75 m","road_id":"KS-R-020"},"geometry":{"type":"LineString","coordinates":[[77.18559622764589,28.541629205994816],[77.18558013439178,28.54160682170607],[77.18557141721249,28.541544381296504],[77.1855466,28.5415375],[77.1855259,28.5415328],[77.1855053,28.5415275],[77.1854648,28.5415267],[77.1854205,28.5415139],[77.1853881,28.5415136],[77.1853556,28.5415133],[77.1853073,28.5415287],[77.1852872,28.541525],[77.1852767,28.5415607],[77.1852655,28.5416005],[77.1852458,28.5415946],[77.1852233,28.5416051],[77.1852043,28.5416203],[77.1851885,28.5416383],[77.1851854,28.5416593],[77.1851963,28.5416757],[77.185198,28.5416945],[77.1851519,28.5416999],[77.1851291,28.5416989],[77.185003,28.5417859],[77.1851282,28.5416981],[77.1851217,28.5416302],[77.1851173,28.5416103],[77.1851015,28.541596]]}},{"type":"Feature","properties":{"road_name":"KS Central Sub Lane 3","zone":"Katwaria","width_m":1.5,"road_type":"Other","remarks":"Sub of katwaria main lane width from 0.5 m to 2 m","road_id":"KS-R-021"},"geometry":{"type":"LineString","coordinates":[[77.18568675220013,28.54164275437781],[77.18559354543687,28.54162861693464],[77.1855756,28.541647],[77.1855695,28.5416698],[77.1855359,28.5416984],[77.1855178,28.5417076],[77.1854889,28.5417179],[77.1854676,28.5417175],[77.1854305,28.5417275],[77.1854125,28.5417382],[77.1853926,28.5417516],[77.1853803,28.5417423],[77.1853669,28.5417305],[77.1853383,28.5417115],[77.1852904,28.5416881],[77.1853021,28.541671],[77.1852891,28.5416875],[77.1853381,28.5417111],[77.1853924,28.5417511],[77.1854301,28.5417884],[77.1854279,28.5418111],[77.1854414,28.5418408],[77.1854518,28.541859],[77.1854569,28.5418803],[77.1854586,28.5418992]]}},{"type":"Feature","properties":{"road_name":"KS East Spine Lane","zone":"Katwaria","width_m":2.5,"road_type":"Other","remarks":"The average width is 2 m but same places it's 0.5 m and largest being 2.5 m","road_id":"KS-R-022"},"geometry":{"type":"LineString","coordinates":[[77.18483179807664,28.542450352668247],[77.18474328517915,28.542492764661183],[77.18457430601121,28.54254460151827],[77.18450993299486,28.542581711979793],[77.1844992041588,28.542621178646783],[77.184519,28.5427612],[77.1845314,28.5428462],[77.1845958,28.5430653],[77.1846548,28.5432138],[77.1847057,28.5433716],[77.1847594,28.5435813]]}},{"type":"Feature","properties":{"road_name":"KS East Spine Sub Lane 1","zone":"Katwaria","width_m":2,"road_type":"Other","remarks":"The average width is 2 m but same places it's 0.5 m and largest being 2.5 m","road_id":"KS-R-023"},"geometry":{"type":"LineString","coordinates":[[77.1847594,28.5435813],[77.1845904,28.5436237],[77.1844415,28.5436625],[77.1844159,28.5436673],[77.1843904,28.5436721],[77.1843306,28.5436852],[77.18421086668968,28.543720348834313],[77.18417063355446,28.54373212980312],[77.18417197465898,28.543568374218356],[77.18416795134546,28.5432078754152],[77.18416124582292,28.543121873884477],[77.1841599047184,28.54305236574668],[77.18416929244997,28.543012310188818],[77.18418538570405,28.5429604735619],[77.18421086668968,28.542928664710058],[77.18427255749702,28.54289685584857],[77.18435637652875,28.542849731591694],[77.18452066183092,28.542778456113115]]}},{"type":"Feature","properties":{"road_name":"KS East Spine Sub Lane 2","zone":"Katwaria","width_m":1.75,"road_type":"Other","remarks":"The average width is 2 m but same places it's 0.5 m and largest being 2.5 m","road_id":"KS-R-024"},"geometry":{"type":"LineString","coordinates":[[77.1847513,28.5435813],[77.1850249,28.5435743],[77.185218,28.5435672],[77.18538165092468,28.543524784559352],[77.18552246689796,28.54347766058341],[77.18559622764589,28.54345174238763],[77.18564182519913,28.543531853153944],[77.18567267060281,28.543616676251855],[77.18569412827493,28.543683827822573],[77.18570485711099,28.543716814543405],[77.18575313687325,28.543841692750078],[77.18580007553102,28.543919447030376],[77.18585237860681,28.54400073553479],[77.18586981296541,28.544031365969445]]}},{"type":"Feature","properties":{"road_name":"KS East Spine Sub Lane 3","zone":"Katwaria","width_m":0.75,"road_type":"Other","remarks":"The average width is 2 m but same places it's 0.5 m and largest being 2.5 m","road_id":"KS-R-025"},"geometry":{"type":"LineString","coordinates":[[77.1852663,28.5435483],[77.185249,28.5434758],[77.1852411,28.5434473],[77.1852334,28.5434271],[77.185227,28.5434034],[77.1852212,28.543385],[77.18521,28.5433625],[77.1852077,28.5433434],[77.1852066,28.5433232],[77.1851967,28.5433053]]}},{"type":"Feature","properties":{"road_name":"KS East Spine Sub Lane 4","zone":"Katwaria","width_m":1.5,"road_type":"Other","remarks":"The average width is 2 m but same places it's 0.5 m and largest being 2.5 m","road_id":"KS-R-026"},"geometry":{"type":"LineString","coordinates":[[77.18559622764589,28.54345174238763],[77.18556001782419,28.543319795110325],[77.18551442027092,28.543230259363757],[77.18548223376274,28.543098311809004],[77.18544736504556,28.5429805013526],[77.18551442027092,28.542814388385203],[77.1854181,28.5428231],[77.1853637,28.5428297],[77.1851689,28.542834],[77.1851295232773,28.54282970377614],[77.18510001897812,28.54282970377614],[77.18506649136543,28.54283323809682],[77.18503698706628,28.54283323809682],[77.18499138951302,28.542835594310528],[77.18488276004791,28.54284737537829],[77.18483179807664,28.542450352668247]]}},{"type":"Feature","properties":{"road_name":"DDA Phase 2 Parking Lane","zone":"DDA Phase 2","width_m":0.75,"road_type":"Other","remarks":"","road_id":"KS-R-027"},"geometry":{"type":"LineString","coordinates":[[77.1843731403351,28.54254460151827],[77.1847272,28.5423632],[77.1850247,28.5422607],[77.1850562,28.5422531],[77.1850769,28.5422468],[77.1850963,28.5422391],[77.1851158,28.5422325],[77.1851570159197,28.542223566027356]]}},{"type":"Feature","properties":{"road_name":"KS IIT Gate Road","zone":"Katwaria","width_m":1.75,"road_type":"Other","remarks":"This is the iit Delhi lane","road_id":"KS-R-028"},"geometry":{"type":"LineString","coordinates":[[77.1855748,28.5421676],[77.18560829758644,28.542243004901433],[77.1856512129307,28.542308979235152],[77.18573436141016,28.542452708890533],[77.18581482768059,28.542585246308793],[77.18588188290597,28.542671248277642],[77.1859131,28.5427177],[77.18601733446123,28.542708358694586],[77.18607634305955,28.54276372976854],[77.18620777130128,28.542985213773377],[77.1862667798996,28.543107736639822],[77.18631237745286,28.543317438907454],[77.18638479709627,28.54341404318241],[77.1864089369774,28.54348708538029],[77.18644648790361,28.54353892174803],[77.18646794557573,28.543628457232266],[77.18660473823549,28.5438334460806],[77.18668520450593,28.543991310783866],[77.18672007322313,28.54407848969769],[77.18676030635835,28.544144462881828]]}},{"type":"Feature","properties":{"road_name":"DDA Phase 1 Block C Lane 4","zone":"DDA Phase 1","width_m":2.5,"road_type":"Internal Lane","remarks":"Close to IIT boundary. c61 to c72","road_id":"KS-R-029"},"geometry":{"type":"LineString","coordinates":[[77.1896678209305,28.541132038040022],[77.1896973,28.5411474],[77.1897295,28.5411709],[77.1897832,28.5412392],[77.1898073,28.541284],[77.1895224,28.5414815],[77.1893757,28.5415712],[77.189352,28.541584],[77.18927890062334,28.54164805591851],[77.18923732638359,28.54167868703729],[77.18917027115823,28.541718743102283],[77.18908712267877,28.541776470933822],[77.18900799751283,28.54182713002525],[77.18890205025674,28.541897817088874],[77.1887867152691,28.541981463386183],[77.18874245882036,28.54201916310411]]}},{"type":"Feature","properties":{"road_name":"DDA Phase 1 Block C Lane 5","zone":"DDA Phase 1","width_m":2,"road_type":"Internal Lane","remarks":"C87- c100  Three story buildings","road_id":"KS-R-030"},"geometry":{"type":"LineString","coordinates":[[77.18874245882036,28.54201916310411],[77.18872770667076,28.541989710200642],[77.18870088458063,28.54194611988838],[77.18868210911752,28.54191666696448],[77.18864589929582,28.541860117327513],[77.18869283795358,28.541831842497633],[77.18876257538795,28.541785895882906],[77.18889266252519,28.541703427549802],[77.18901604413988,28.541628027874463],[77.18913272023202,28.54155380626635],[77.18928158283235,28.541434815960084],[77.1895375,28.5412914],[77.1897295,28.5411709]]}},{"type":"Feature","properties":{"road_name":"DDA Phase 1 Block C Lane 6","zone":"DDA Phase 1","width_m":2,"road_type":"Internal Lane","remarks":"Started with 1 mtr and the later half was 2.5 mts C24-c13 Three story houses","road_id":"KS-R-031"},"geometry":{"type":"LineString","coordinates":[[77.1896973,28.5411474],[77.18962088227273,28.54120154744493],[77.18955919146539,28.541203903695152],[77.1895068883896,28.54120036931982],[77.18942508101463,28.541208616195423],[77.18931645154953,28.541268700555268],[77.1891823410988,28.541340566117167],[77.18907102942467,28.541420678489025],[77.18902006745338,28.541445419062143],[77.1889302134514,28.541478406483918],[77.18880817294122,28.541569121840563],[77.188680768013,28.541662193359063],[77.18861505389214,28.541710496266603],[77.18855872750284,28.541745839843465]]}},{"type":"Feature","properties":{"road_name":"DDA Phase 1 Block C Lane 7","zone":"DDA Phase 1","width_m":2,"road_type":"Internal Lane","remarks":"C7-C5  Three story buildings","road_id":"KS-R-032"},"geometry":{"type":"LineString","coordinates":[[77.18864589929582,28.541860117327513],[77.18861371278764,28.541828308143366],[77.18855872750284,28.541745839843465],[77.1885158121586,28.541579724929086],[77.1885158121586,28.541579724929086],[77.18858286738396,28.541523175111262],[77.18865394592287,28.541470159629462],[77.18870222568512,28.541431281592512],[77.18874782323839,28.54137237544859]]}},{"type":"Feature","properties":{"road_name":"DDA Phase 1 Block C Lane 3","zone":"DDA Phase 1","width_m":2.5,"road_type":"Internal Lane","remarks":"Three parks along the way, 3 story buildings,","road_id":"KS-R-033"},"geometry":{"type":"LineString","coordinates":[[77.1896678209305,28.541132038040022],[77.18948006629945,28.541056637955716],[77.1893982589245,28.541056637955716],[77.189309746027,28.541071953602216],[77.18912065029146,28.541181519316027],[77.18901067972185,28.541249850563712],[77.18895703554155,28.54128283804673],[77.18886584043504,28.541307578652216],[77.18874782323839,28.54137237544859],[77.1886534,28.5413673],[77.1886057,28.541383],[77.18849569559099,28.541413609752784],[77.188362,28.5414572],[77.1883589,28.5414584],[77.1882248,28.5414984],[77.1881902,28.5415088],[77.18802362680437,28.54158797177502],[77.18791633844377,28.541618602911253],[77.187793,28.541661],[77.1876374,28.5417458],[77.18756631016733,28.54174407266492]]}},{"type":"Feature","properties":{"road_name":"DDA Phase 1 F Block Lane","zone":"DDA Phase 1","width_m":2,"road_type":"Internal Lane","remarks":"Open space at the end, a park, 4 story buildings","road_id":"KS-R-034"},"geometry":{"type":"LineString","coordinates":[[77.1875647654452,28.54174466266094],[77.18756765127182,28.541670440198505],[77.18754753470422,28.54155851875097],[77.18752339482307,28.541465447140897],[77.18752875924112,28.541393581664185],[77.18753144145012,28.541348812981777],[77.18752875924112,28.541307578652216],[77.18753144145012,28.54128165992251],[77.18753144145012,28.541233356818335]]}},{"type":"Feature","properties":{"road_name":"DDA Phase 1 Block C Lane 1","zone":"DDA Phase 1","width_m":4,"road_type":"Internal Lane","remarks":"Spacious, behind the park, vehicles parked on the road","road_id":"KS-R-035"},"geometry":{"type":"LineString","coordinates":[[77.18753144145012,28.541233356818335],[77.18757435679436,28.541212150570477],[77.18770310282709,28.54117916306532],[77.18777284026146,28.541163847434394],[77.18784391880037,28.54115442242966],[77.1878869,28.5411364]]}},{"type":"Feature","properties":{"road_name":"DDA Phase 1 Block A Lane 2","zone":"DDA Phase 1","width_m":5,"road_type":"Internal Lane","remarks":"More trees and spacious road, two story buildings More quiet lane","road_id":"KS-R-036"},"geometry":{"type":"LineString","coordinates":[[77.1876751,28.5400313],[77.1875569,28.5400588],[77.1874443,28.5400847],[77.1872979,28.5401202],[77.1870044,28.540186],[77.1869239,28.5402072],[77.1868247,28.5402284],[77.1866868,28.5402595],[77.1865852,28.5402878]]}},{"type":"Feature","properties":{"road_name":"DDA Phase 1 Main Road","zone":"DDA Phase 1","width_m":8,"road_type":"Main Road","remarks":"2-3 story buildings, park at the end, good green cover","road_id":"KS-R-037"},"geometry":{"type":"LineString","coordinates":[[77.18655779957773,28.54018305335675],[77.1865833,28.5402802],[77.1865852,28.5402878],[77.1866101,28.5403886],[77.1866289,28.5404829],[77.1866677,28.540674],[77.1866691,28.5406808],[77.1866852,28.5407491],[77.1867123,28.5408596],[77.1867442,28.5409801],[77.186771,28.5410861]]}},{"type":"Feature","properties":{"road_name":"DDA Phase 1 Block B Lane 1","zone":"DDA Phase 1","width_m":6,"road_type":"Internal Lane","remarks":"Park at the end, spacious, 2-3 story buildings,","road_id":"KS-R-038"},"geometry":{"type":"LineString","coordinates":[[77.1867657,28.5410507],[77.1868756,28.5410248],[77.1870258,28.5409918],[77.1871573,28.5409589],[77.187278,28.5409329],[77.1873745,28.5409117],[77.1874872,28.5408835],[77.1875757,28.5408622],[77.1876669,28.540841],[77.1877366,28.5408269],[77.1877849,28.5408128]]}},{"type":"Feature","properties":{"road_name":"DDA Phase 1 Cross Road 2","zone":"DDA Phase 1","width_m":7,"road_type":"Internal Lane","remarks":"5-7 Myra, alongside the park DDA flats, few two story buildings","road_id":"KS-R-039"},"geometry":{"type":"LineString","coordinates":[[77.1877849,28.5408128],[77.1877731755376,28.540754153481238],[77.1877607703209,28.54070202121044],[77.1877447,28.5406408],[77.1877313,28.5405795],[77.1877044,28.540457]]}},{"type":"Feature","properties":{"road_name":"DDA Phase 1 Block A Lane 1","zone":"DDA Phase 1","width_m":6,"road_type":"Internal Lane","remarks":"DDA flats, 2 story, a park at the end, near the main road","road_id":"KS-R-040"},"geometry":{"type":"LineString","coordinates":[[77.1878278,28.5404051],[77.1876991,28.5404546],[77.1874604,28.5405017],[77.1872404,28.5405536],[77.1870273,28.5406008],[77.1869532,28.5406205],[77.1868406,28.5406403],[77.1866677,28.540674]]}},{"type":"Feature","properties":{"road_name":"DDA Phase 1 Block B Lane 3","zone":"DDA Phase 1","width_m":2.5,"road_type":"Internal Lane","remarks":"The road is wide at the start, but abruptly ends an guided to a narrower lane. The starting width was 4 but the end point was 1.5 mts","road_id":"KS-R-041"},"geometry":{"type":"LineString","coordinates":[[77.1877849,28.5408128],[77.1878386,28.5407892],[77.1878922,28.540768],[77.18799412250519,28.540739721386267],[77.18807458877565,28.5407149806474],[77.1881344,28.5407163],[77.18819260597229,28.54081512169738],[77.18820735812187,28.54083986241271],[77.18815371394159,28.540861068735527],[77.18807995319368,28.540885809440066],[77.18810409307481,28.540955319007438],[77.18812286853792,28.54100244411179],[77.18813225626947,28.541035431672288],[77.18810811638834,28.541048391068234],[77.18811482191087,28.54109198175196],[77.18812286853792,28.541156778680925],[77.18813627958299,28.541181519316027],[77.18816444277765,28.54127223492831],[77.18812420964241,28.54129226303999],[77.18813359737398,28.54132407238599],[77.1881477,28.5413585],[77.1881724,28.5414019],[77.1881307,28.5414285],[77.1881902,28.5415088]]}},{"type":"Feature","properties":{"road_name":"DDA Phase 1 Cross Road 1","zone":"DDA Phase 1","width_m":8,"road_type":"Internal Lane","remarks":"B75 to 65 3-4 story buildings","road_id":"KS-R-042"},"geometry":{"type":"LineString","coordinates":[[77.18802362680437,28.54158797177502],[77.187978,28.5414654],[77.1879593,28.5413948],[77.1879405,28.5413217],[77.1879163,28.5412392],[77.1878922,28.5411521],[77.1878869,28.5411364],[77.1878707,28.5410884],[77.18784928321838,28.541027184783122],[77.1878278,28.5409494],[77.1878034,28.5408718],[77.187801,28.5408639],[77.1877849,28.5408128]]}},{"type":"Feature","properties":{"road_name":"DDA Phase 1 Park Boundary Road","zone":"DDA Phase 1","width_m":3,"road_type":"Internal Lane","remarks":"Panchayat ghar road, then a narrow lane around the park","road_id":"KS-R-043"},"geometry":{"type":"LineString","coordinates":[[77.18756631016733,28.54174407266492],[77.18748886138202,28.541773525637062],[77.18742854946964,28.54174291304808],[77.18740805983543,28.541732880533317],[77.1873155,28.5416987],[77.18729044356175,28.5416876840193],[77.1872136,28.5416539],[77.18705534934999,28.54159504049956],[77.1869159,28.5415314],[77.1867904,28.541494],[77.1867818,28.5414914],[77.1866235,28.5414537],[77.18644917011262,28.541401828524645],[77.18635931611063,28.541381800433832],[77.18626007437707,28.54137001920213],[77.1862963,28.5415244],[77.1863365,28.5416327],[77.1863392,28.5416964],[77.1862654387951,28.541757621033128],[77.18625470995904,28.541789430238598],[77.18619436025621,28.541822417552666],[77.1862292,28.5418872],[77.1862695,28.5419815],[77.186307,28.5420663],[77.1863419,28.5421488],[77.18637138605119,28.542192346009998],[77.1864277124405,28.542198825637005],[77.18648672103883,28.542221798856826],[77.18662284314632,28.542212373946718],[77.1867723762989,28.54219057883893],[77.1869433671236,28.542155235411276],[77.18703858554363,28.542160536926175],[77.1871465444565,28.5421316731196],[77.18713045120239,28.542023875567917],[77.1870929,28.5419485],[77.18706607818605,28.54185422673857],[77.1871653199196,28.54179296459419],[77.18740805983543,28.541732880533317],[77.18748886138202,28.541773525637062],[77.18756631016733,28.54174407266492]]}},{"type":"Feature","properties":{"road_name":"KS SBI Lane","zone":"Katwaria","width_m":3,"road_type":"Internal Lane","remarks":"SBI ATM, buildings are 6-7 floors","road_id":"KS-R-044"},"geometry":{"type":"LineString","coordinates":[[77.18601733446123,28.542708358694586],[77.1861380338669,28.542659467190187],[77.18624,28.5426224],[77.18635126948358,28.5426040960614],[77.18652829527856,28.542588780637665],[77.18661680817604,28.542554026398633],[77.18665771186353,28.542527518920444],[77.18672946095467,28.542499244269717],[77.1868944,28.5424339],[77.1871626,28.5424009],[77.1874246,28.5423456],[77.1874309,28.5423443],[77.18754887580873,28.54232193847441],[77.18762129545213,28.542259498488725],[77.18780100345613,28.542138152750322],[77.18783855438232,28.542081603232262]]}},{"type":"Feature","properties":{"road_name":"KS Green End Lane","zone":"Katwaria","width_m":3,"road_type":"Internal Lane","remarks":"dead end next to green space and floors 5-6","road_id":"KS-R-045"},"geometry":{"type":"LineString","coordinates":[[77.18783855438232,28.542081603232262],[77.1878680586815,28.542073356425004],[77.18791231513025,28.54207689077105],[77.18794584274293,28.54208631569327],[77.18804642558099,28.542116946684597],[77.18816041946411,28.542164071269298],[77.18832939863206,28.54227245773409]]}},{"type":"Feature","properties":{"road_name":"DDA Phase 1 R&I Park Lane","zone":"DDA Phase 1","width_m":4,"road_type":"Internal Lane","remarks":"Starts at 3 m width and ends at 5 m width, next to green space and parking, floors 5-6","road_id":"KS-R-046"},"geometry":{"type":"LineString","coordinates":[[77.18754887580873,28.54232193847441],[77.18759581446648,28.542403228211633],[77.18765079975128,28.542473914888653],[77.18772992491722,28.542629425411143]]}},{"type":"Feature","properties":{"road_name":"DDA Phase 1 Block C Lane 2","zone":"DDA Phase 1","width_m":4,"road_type":"Internal Lane","remarks":"Floors 5-6","road_id":"KS-R-047"},"geometry":{"type":"LineString","coordinates":[[77.1878680586815,28.542073356425004],[77.18773663043977,28.541995600782002],[77.18758106231691,28.541887214032336],[77.18748886138202,28.541773525637062]]}},{"type":"Feature","properties":{"road_name":"DDA Phase 1 Panchayat Lane","zone":"DDA Phase 1","width_m":2,"road_type":"Internal Lane","remarks":"Floors - 5","road_id":"KS-R-048"},"geometry":{"type":"LineString","coordinates":[[77.1867904,28.541494],[77.1868354,28.5413123],[77.18683,28.5411662],[77.186771,28.5410861]]}},{"type":"Feature","properties":{"road_name":"DDA Phase 1 Block B Lane 2","zone":"DDA Phase 1","width_m":3,"road_type":"Internal Lane","remarks":"It has a green space and floors - 4","road_id":"KS-R-049"},"geometry":{"type":"LineString","coordinates":[[77.186771,28.5410861],[77.18666039407255,28.54110906458255],[77.1866161376238,28.541041322307006],[77.18657523393632,28.540947072112015],[77.18649744987489,28.540732652604326],[77.18645185232164,28.540544151577723],[77.18641966581346,28.540395706781883],[77.18636333942415,28.5402401929619]]}},{"type":"Feature","properties":{"road_name":"DDA Phase 1 to Katwaria Connector","zone":"DDA Phase 1","width_m":3,"road_type":"Internal Lane","remarks":"Floors - 5 to 6","road_id":"KS-R-050"},"geometry":{"type":"LineString","coordinates":[[77.18626007437707,28.54137001920213],[77.1861031651497,28.54138533480306],[77.18595296144487,28.54140418477039],[77.18574106693269,28.541430103469942]]}},{"type":"Feature","properties":{"road_name":"KS Gumbad Lane","zone":"Katwaria","width_m":1,"road_type":"Internal Lane","remarks":"Floors 4 to 5","road_id":"KS-R-051"},"geometry":{"type":"LineString","coordinates":[[77.18549631536008,28.54260468511613],[77.1855475,28.5426766],[77.18554779313621,28.54267828553321],[77.18562573194505,28.54272367410094],[77.18551442027092,28.542814388385203],[77.18551442027092,28.542814388385203]]}},{"type":"Feature","properties":{"road_name":"KS Gumbad Connector Lane","zone":"Katwaria","width_m":1,"road_type":"Internal Lane","remarks":"Floors 4 to 5","road_id":"KS-R-052"},"geometry":{"type":"LineString","coordinates":[[77.18554779313621,28.54267828553321],[77.18565255403519,28.542736633289184],[77.185710221529,28.54278905907994],[77.18585573136808,28.542726030317095],[77.18589931726457,28.542701290044754],[77.1859158,28.54272],[77.18601733446123,28.542708358694586]]}},{"type":"Feature","properties":{"road_name":"KS DDA Link Lane","zone":"Katwaria","width_m":2,"road_type":"Internal Lane","remarks":"","road_id":"KS-R-053"},"geometry":{"type":"LineString","coordinates":[[77.18422025442125,28.542420899885336],[77.1842571347952,28.542473914888653],[77.18428999185564,28.542505723877845],[77.1843845397234,28.5425510811236],[77.18445628881456,28.54260704133493],[77.1844992041588,28.542621178646783]]}},{"type":"Feature","properties":{"road_name":"KS Shiv Temple Lane","zone":"Katwaria","width_m":1,"road_type":"Internal Lane","remarks":"","road_id":"KS-R-054"},"geometry":{"type":"LineString","coordinates":[[77.18648672103883,28.542221798856826],[77.18654572963716,28.542394981429567],[77.18661680817604,28.542554026398633]]}},{"type":"Feature","properties":{"road_name":"KS Central Sub Lane 1","zone":"Katwaria","width_m":1.5,"road_type":"Internal Lane","remarks":"","road_id":"KS-R-055"},"geometry":{"type":"LineString","coordinates":[[77.18571424484253,28.541097872383496],[77.1857652,28.5410743],[77.1858805,28.5410366],[77.1859556,28.541013]]}},{"type":"Feature","properties":{"road_name":"DDA Phase 1 Block A Lane 3","zone":"DDA Phase 1","width_m":5,"road_type":"Internal Lane","remarks":"","road_id":"KS-R-056"},"geometry":{"type":"LineString","coordinates":[[77.1878278,28.5404051],[77.1877581,28.5402261],[77.1876751,28.5400313]]}},{"type":"Feature","properties":{"road_name":"DDA Phase 1 Block C Cross Lane","zone":"DDA Phase 1","width_m":3.5,"road_type":"Internal Lane","remarks":"","road_id":"KS-R-057"},"geometry":{"type":"LineString","coordinates":[[77.18923732638359,28.54167868703729],[77.18917295336725,28.54149490019095],[77.18910321593285,28.541459556529894],[77.18905761837961,28.541408897261704],[77.1889878809452,28.54126987867964]]}},{"type":"Feature","properties":{"road_name":"DDA Phase 1 Block C Sub Lane","zone":"DDA Phase 1","width_m":2,"road_type":"Internal Lane","remarks":"","road_id":"KS-R-058"},"geometry":{"type":"LineString","coordinates":[[77.1885158121586,28.541579724929086],[77.18845009803773,28.54143717220509]]}},{"type":"Feature","properties":{"road_name":"KS Central Lane","zone":"Katwaria","width_m":1.5,"road_type":"Other","remarks":"Floors 4 to 5, no green space. This lane connecting katwaria main lane to park","road_id":"KS-R-059"},"geometry":{"type":"LineString","coordinates":[[77.18568675220013,28.54164275437781],[77.18575179576875,28.541868364151465],[77.18574643135071,28.54205921903964],[77.18564718961717,28.542139330864952],[77.1855748,28.5421676],[77.18542641628471,28.542179052593482],[77.1854251281146,28.54217915168349],[77.18542317333667,28.542179302051025],[77.1854219,28.5421794]]}},{"type":"Feature","properties":{"road_name":"KS Central Lane","zone":"Katwaria","width_m":1.5,"road_type":"Internal Lane","remarks":"Floors 4 to 5, no green space","road_id":"KS-R-060"},"geometry":{"type":"LineString","coordinates":[[77.1854251281146,28.54217915168349],[77.18545809388162,28.542367884855327],[77.18549966812135,28.542466846223096],[77.18547150492668,28.542535176637045],[77.18549631536008,28.54260468511613]]}},{"type":"Feature","properties":{"road_name":"KS Main Road Extension","zone":"Katwaria","width_m":1.75,"road_type":"Other","remarks":"This lane connecting katwaria main lane to park","road_id":"KS-R-061"},"geometry":{"type":"LineString","coordinates":[[77.18542317333667,28.542179302051025],[77.185277,28.5422006],[77.1851570159197,28.542223566027356],[77.18515433371067,28.542243004901433],[77.1851570159197,28.54226833433802],[77.18516103923322,28.5423019105585],[77.1851617,28.5423373],[77.184982,28.5423632],[77.18483179807664,28.542450352668247]]}},{"type":"Feature","properties":{"road_name":"IIT Delhi Junction Lane","zone":"Katwaria","width_m":1.5,"road_type":"Internal Lane","remarks":"","road_id":"KS-R-062"},"geometry":{"type":"LineString","coordinates":[[77.18609377741817,28.54267654976659],[77.18605220317842,28.54260232889723],[77.18600392341615,28.542576999540973],[77.18596771359445,28.542529875141],[77.18593552708627,28.54251279254081],[77.18595296144487,28.542490408439814],[77.18593284487726,28.542444462112332],[77.18590065836908,28.5423985157648],[77.18586981296541,28.54236906296741],[77.18572497367859,28.542431502888135]]}}]};
+
+
+// ============================================================
+// LOGIN
+// ============================================================
+function doLogin(){
+  const name = document.getElementById('loginName').value.trim();
+  const id   = document.getElementById('loginId').value.trim().toUpperCase();
+  const errEl = document.getElementById('loginErr');
+  if(!name){ errEl.textContent='Please enter your name'; return; }
+  if(!id)  { errEl.textContent='Please enter your surveyor ID'; return; }
+  errEl.textContent='';
+  surveyorName = name;
+  surveyorId   = id;
+  localStorage.setItem('ks_surveyor', JSON.stringify({name, id}));
+  document.getElementById('loginOverlay').style.display='none';
+  document.getElementById('survChip').textContent=name;
+  document.getElementById('survChip').style.display='';
+  showToast('Welcome, '+name+' 👋');
+}
+
+// ============================================================
+// ZONE PALETTE
+// ============================================================
+const ZONE_COLOR = {
+  'DDA Phase 1': '#1565C0',
+  'DDA Phase 2': '#E65100',
+  'Katwaria':    '#2E7D32'
+};
+function zoneColor(z){ return ZONE_COLOR[z] || '#757575'; }
+
+// ============================================================
+// STATE
+// ============================================================
+// Deep copy so we can mutate coordinates (vertex insertion)
+// Surveyor session
+let surveyorName = '';
+let surveyorId   = '';
+
+let roads = JSON.parse(JSON.stringify(ROADS_SOURCE.features));
+let curRoadIdx  = null;
+let curSegIdx   = null;
+let curT        = 0;
+let curProjLat  = null;
+let curProjLng  = null;
+let curDistM    = 0;
+
+let lockedRoadIdx = null;  // null = auto-snap; number = locked to this road index
+let buildingData = [];   // [{road_id, road_name, zone, dist_m, lat, lng, side, floors, ground_floor, upper_floor, structure_type, condition, roof_type, setback, note, timestamp, surveyor_name, surveyor_id}]
+let bldMarkers  = [];   // purple squares on map
+let widthChanges = [];   // [{road_id, road_name, zone, lat, lng, dist_m, old_width_m, new_width_m, note, timestamp, type}]
+let roadLayers   = {};   // road_id → L.polyline
+let wcMarkers    = [];   // width-change dot markers
+let survMarker   = null;
+let watchId      = null;
+let tracking     = false;
+let panelOpen    = false;
+
+// ── Persistence ────────────────────────────────────────────
+function persist(){
+  try {
+    localStorage.setItem('ks_wc', JSON.stringify(widthChanges));
+    localStorage.setItem('ks_roads', JSON.stringify(roads));
+  } catch(e){}
+}
+function restore(){
+  try {
+    const wc = localStorage.getItem('ks_wc');
+    const rd = localStorage.getItem('ks_roads');
+    if(wc) widthChanges = JSON.parse(wc);
+    const bd=localStorage.getItem('ks_bld'); if(bd) buildingData=JSON.parse(bd);
+    if(rd) roads = JSON.parse(rd);
+  } catch(e){}
+}
+
+// ============================================================
+// MAP
+// ============================================================
+const map = L.map('map',{ zoomControl:false, maxZoom:22 }).setView([28.5415,77.186],16);
+
+const baseLayers = {
+  'Hybrid (Google)':    L.tileLayer('https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}',{attribution:'© Google',maxNativeZoom:21,maxZoom:22}),
+  'Satellite (Google)': L.tileLayer('https://mt1.google.com/vt/lyrs=s&x={x}&y={y}&z={z}',{attribution:'© Google',maxNativeZoom:21,maxZoom:22}),
+  'OSM Street':         L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',  {attribution:'© OpenStreetMap',maxNativeZoom:19,maxZoom:22}),
+};
+baseLayers['Hybrid (Google)'].addTo(map);
+L.control.layers(baseLayers, null, {position:'topleft'}).addTo(map);
+L.control.zoom({position:'topleft'}).addTo(map);
+L.control.scale({metric:true,imperial:false,position:'bottomleft'}).addTo(map);
+
+map.on('click', () => { if(!tracking) closePanel(); });
+
+
+// ============================================================
+// ROAD OVERRIDE / LOCK
+// ============================================================
+function openNearbyModal(){
+  // Compute nearby roads
+  const lat = curProjLat  !== null ? curProjLat  : map.getCenter().lat;
+  const lng = curProjLng  !== null ? curProjLng  : map.getCenter().lng;
+  const nearby = findNearbyRoads(lat, lng, 10);
+
+  // Subtitle
+  const subtitle = document.getElementById('nearbySubtitle');
+  subtitle.textContent = 'Nearest roads within '+Math.round(nearby[nearby.length-1].dist)+'m — tap one to lock onto it';
+
+  // Current auto-snap banner
+  const banner = document.getElementById('nearbyCurrentBanner');
+  if(curRoadIdx !== null){
+    banner.style.display='block';
+    const cp = roads[curRoadIdx].properties;
+    banner.textContent = 'Currently snapped to: '+cp.road_id+' — '+cp.road_name+' ('+Math.round(nearby.find(n=>n.roadIdx===curRoadIdx)?.dist||0)+'m away)';
+  } else {
+    banner.style.display='none';
+  }
+
+  renderNearbyList(nearby);
+  document.getElementById('nearbySearch').value='';
+  document.getElementById('nearbySearchList').innerHTML='';
+  document.getElementById('nearbyOverlay').style.display='flex';
+  setTimeout(()=>document.getElementById('nearbySearch').focus&&document.getElementById('nearbySearch').focus(),350);
+}
+
+function closeNearbyModal(ev){
+  if(!ev||ev.target===document.getElementById('nearbyOverlay'))
+    document.getElementById('nearbyOverlay').style.display='none';
+}
+
+function renderNearbyList(nearby){
+  const el=document.getElementById('nearbyList');
+  el.innerHTML=nearby.map(n=>{
+    const p=roads[n.roadIdx].properties;
+    const col=zoneColor(p.zone);
+    const isCurrent=(n.roadIdx===curRoadIdx);
+    const isLocked=(n.roadIdx===lockedRoadIdx);
+    return `<div onclick="lockToRoad(${n.roadIdx})" style="
+      padding:12px 10px;border-radius:11px;margin-bottom:4px;cursor:pointer;
+      background:${isLocked?'#E8F5E9':isCurrent?'#FFF3E0':'#f9f9f9'};
+      border:1.5px solid ${isLocked?'#43A047':isCurrent?'#FB8C00':'transparent'};
+      display:flex;align-items:center;gap:10px;
+      -webkit-tap-highlight-color:transparent;
+    ">
+      <div style="
+        width:10px;height:10px;border-radius:50%;
+        background:${col};flex-shrink:0;
+      "></div>
+      <div style="flex:1;min-width:0">
+        <div style="font-size:13px;font-weight:700;color:#1a1a2e;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${p.road_name}</div>
+        <div style="font-size:11px;color:#888;margin-top:1px">${p.road_id} · ${p.zone} · ${p.width_m}m wide</div>
+      </div>
+      <div style="text-align:right;flex-shrink:0">
+        <div style="font-size:13px;font-weight:800;color:${col}">${Math.round(n.dist)}m</div>
+        <div style="font-size:10px;color:#bbb">${isLocked?'🔒 locked':isCurrent?'auto':'away'}</div>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+function renderNearbySearch(q){
+  if(!q.trim()){ document.getElementById('nearbySearchList').innerHTML=''; return; }
+  const ql=q.toLowerCase();
+  const filtered=roads
+    .map((r,ri)=>({r,ri}))
+    .filter(({r})=>r.properties.road_name.toLowerCase().includes(ql)||r.properties.road_id.toLowerCase().includes(ql)||r.properties.zone.toLowerCase().includes(ql))
+    .slice(0,12);
+  document.getElementById('nearbySearchList').innerHTML=filtered.map(({r,ri})=>{
+    const p=r.properties, col=zoneColor(p.zone);
+    const isLocked=(ri===lockedRoadIdx);
+    return `<div onclick="lockToRoad(${ri})" style="
+      padding:10px;border-radius:10px;margin-bottom:3px;cursor:pointer;
+      background:${isLocked?'#E8F5E9':'white'};
+      border:1px solid ${isLocked?'#43A047':'#eee'};
+      display:flex;justify-content:space-between;align-items:center;
+      -webkit-tap-highlight-color:transparent;
+    ">
+      <div>
+        <div style="font-size:12px;font-weight:700;color:#1a1a2e">${p.road_name}</div>
+        <div style="font-size:10px;color:${col}">${p.road_id} · ${p.zone}</div>
+      </div>
+      <div style="font-size:12px;font-weight:800;color:${col}">${p.width_m}m ${isLocked?'🔒':''}</div>
+    </div>`;
+  }).join('');
+}
+
+function lockToRoad(ri){
+  lockedRoadIdx=ri;
+  const p=roads[ri].properties;
+
+  // Snap surveyor to nearest point on this road from current GPS position
+  if(curProjLat!==null){
+    const n=findNearest(curProjLat,curProjLng); // now only searches ri
+    if(n) setCurrentPosition(n);
+  } else {
+    selectRoad(ri,true);
+  }
+
+  updateLockUI();
+  closeNearbyModal();
+  showToast('🔒 Locked: '+p.road_name);
+}
+
+function unlockRoad(){
+  lockedRoadIdx=null;
+  updateLockUI();
+  showToast('🔓 Auto-snap resumed');
+}
+
+function updateLockUI(){
+  const bar=document.getElementById('lockBar');
+  if(lockedRoadIdx!==null){
+    bar.style.display='flex';
+    const p=roads[lockedRoadIdx].properties;
+    document.getElementById('lockLabel').textContent=p.road_id+': '+p.road_name;
+  } else {
+    bar.style.display='none';
+  }
+}
+
+// ============================================================
+// RENDER ROADS
+// ============================================================
+function renderAllRoads(){
+  Object.values(roadLayers).forEach(l => map.removeLayer(l));
+  roadLayers = {};
+
+  roads.forEach((road, ri) => {
+    const p = road.properties;
+    const coords = road.geometry.coordinates; // [lng,lat]
+    const lls = coords.map(c => [c[1],c[0]]);
+    const active = (ri === curRoadIdx);
+    const col = zoneColor(p.zone);
+
+    const line = L.polyline(lls,{
+      color:   active ? '#FFEB3B' : col,
+      weight:  active ? 7 : 3.5,
+      opacity: active ? 1 : 0.78,
+    });
+    line.on('click', () => selectRoad(ri, true));
+    line.bindTooltip(
+      `<b>${p.road_id}</b><br>${p.road_name}<br>Width: ${p.width_m} m`,
+      {sticky:true, opacity:0.92}
+    );
+    line.addTo(map);
+    roadLayers[p.road_id] = line;
+  });
+}
+
+function renderWcMarkers(){
+  wcMarkers.forEach(m => map.removeLayer(m));
+  wcMarkers = [];
+  widthChanges.filter(w => w.type==='change').forEach(w => {
+    const icon = L.divIcon({html:'<div class="wc-dot"></div>',iconSize:[13,13],iconAnchor:[6,6],className:''});
+    const m = L.marker([w.lat,w.lng],{icon})
+      .bindTooltip(`${w.road_id}<br>${w.old_width_m}m → ${w.new_width_m}m<br>${w.note||''}`,{opacity:0.9})
+      .addTo(map);
+    wcMarkers.push(m);
+  });
+}
+
+// ============================================================
+// GEOMETRY HELPERS
+// ============================================================
+function haverDist(lat1,lng1,lat2,lng2){
+  const R=6371000, dLat=(lat2-lat1)*Math.PI/180, dLng=(lng2-lng1)*Math.PI/180;
+  const a=Math.sin(dLat/2)**2+Math.cos(lat1*Math.PI/180)*Math.cos(lat2*Math.PI/180)*Math.sin(dLng/2)**2;
+  return R*2*Math.atan2(Math.sqrt(a),Math.sqrt(1-a));
+}
+
+// Project GPS point (lng,lat) onto segment (a→b in lng,lat).
+// Returns {lng, lat, t∈[0,1]}
+function projectToSeg(px,py, ax,ay, bx,by){
+  const dx=bx-ax, dy=by-ay, lenSq=dx*dx+dy*dy;
+  if(lenSq<1e-18) return {lng:ax,lat:ay,t:0};
+  const t=Math.max(0,Math.min(1,((px-ax)*dx+(py-ay)*dy)/lenSq));
+  return {lng:ax+t*dx, lat:ay+t*dy, t};
+}
+
+function findNearest(lat,lng){
+  let best=null;
+  // If locked, only search the locked road; otherwise search all
+  const indices = lockedRoadIdx !== null
+    ? [lockedRoadIdx]
+    : roads.map((_,i)=>i);
+
+  indices.forEach(ri=>{
+    const cs=roads[ri].geometry.coordinates;
+    for(let si=0;si<cs.length-1;si++){
+      const [ax,ay]=cs[si], [bx,by]=cs[si+1];
+      const proj=projectToSeg(lng,lat, ax,ay, bx,by);
+      const dist=haverDist(lat,lng, proj.lat,proj.lng);
+      if(!best||dist<best.dist)
+        best={roadIdx:ri,segIdx:si,projLat:proj.lat,projLng:proj.lng,t:proj.t,dist};
+    }
+  });
+  return best;
+}
+
+// Returns up to maxCount nearest roads with their closest-point distances
+function findNearbyRoads(lat,lng,maxCount){
+  maxCount=maxCount||10;
+  const dists=roads.map((road,ri)=>{
+    const cs=road.geometry.coordinates;
+    let minDist=Infinity, bestSeg=0, bestProj=null;
+    for(let si=0;si<cs.length-1;si++){
+      const [ax,ay]=cs[si],[bx,by]=cs[si+1];
+      const proj=projectToSeg(lng,lat,ax,ay,bx,by);
+      const d=haverDist(lat,lng,proj.lat,proj.lng);
+      if(d<minDist){ minDist=d; bestSeg=si; bestProj=proj; }
+    }
+    return {roadIdx:ri,dist:minDist,segIdx:bestSeg,projLat:bestProj?bestProj.lat:cs[0][1],projLng:bestProj?bestProj.lng:cs[0][0]};
+  });
+  return dists.sort((a,b)=>a.dist-b.dist).slice(0,maxCount);
+}
+
+function distAlongRoad(roadIdx,segIdx,t){
+  const cs=roads[roadIdx].geometry.coordinates;
+  let d=0;
+  for(let i=0;i<segIdx;i++) d+=haverDist(cs[i][1],cs[i][0],cs[i+1][1],cs[i+1][0]);
+  if(segIdx<cs.length-1){
+    const [ax,ay]=cs[segIdx],[bx,by]=cs[segIdx+1];
+    d+=t*haverDist(ay,ax,by,bx);
+  }
+  return d;
+}
+
+// Insert vertex between segIdx and segIdx+1
+function insertVertex(roadIdx,segIdx,projLat,projLng){
+  roads[roadIdx].geometry.coordinates.splice(segIdx+1,0,[projLng,projLat]);
+}
+
+// Effective width at distM on road (base width or latest change before this point)
+function effectiveWidth(roadIdx,distM){
+  const base=roads[roadIdx].properties.width_m;
+  const rid=roads[roadIdx].properties.road_id;
+  const changes=widthChanges
+    .filter(w=>w.road_id===rid && w.type==='change' && w.dist_m<=distM+0.5)
+    .sort((a,b)=>b.dist_m-a.dist_m);
+  return changes.length>0 ? changes[0].new_width_m : base;
+}
+
+// ============================================================
+// SURVEYOR MARKER
+// ============================================================
+function survIcon(color){
+  // 👷 hard-hat emoji + colored directional triangle pointer
+  return L.divIcon({
+    html:`<div style="display:flex;flex-direction:column;align-items:center;filter:drop-shadow(0 3px 6px rgba(0,0,0,0.5))">
+      <div style="
+        font-size:28px;line-height:1;
+        background:white;
+        border-radius:50%;
+        width:36px;height:36px;
+        display:flex;align-items:center;justify-content:center;
+        border:2.5px solid ${color};
+      ">👷</div>
+      <div style="
+        width:0;height:0;
+        border-left:7px solid transparent;
+        border-right:7px solid transparent;
+        border-top:10px solid ${color};
+        margin-top:-1px;
+      "></div>
+    </div>`,
+    iconSize:[36,48],iconAnchor:[18,48],className:''
+  });
+}
+function moveSurv(lat,lng,roadIdx){
+  const col=zoneColor(roads[roadIdx]?.properties?.zone||'');
+  if(!survMarker){
+    survMarker=L.marker([lat,lng],{icon:survIcon(col),zIndexOffset:1000}).addTo(map);
+  } else {
+    survMarker.setIcon(survIcon(col));
+    survMarker.setLatLng([lat,lng]);
+  }
+}
+
+// ============================================================
+// SET CURRENT POSITION
+// ============================================================
+function setCurrentPosition(n){
+  const prevRoad=curRoadIdx;
+  curRoadIdx=n.roadIdx; curSegIdx=n.segIdx; curT=n.t;
+  curProjLat=n.projLat; curProjLng=n.projLng;
+  curDistM=distAlongRoad(curRoadIdx,curSegIdx,curT);
+
+  moveSurv(curProjLat,curProjLng,curRoadIdx);
+
+  if(prevRoad!==curRoadIdx){
+    renderAllRoads();
+    showToast('📍 '+roads[curRoadIdx].properties.road_name);
+  }
+  updatePanel();
+  if(!panelOpen) openPanel();
+}
+
+// ============================================================
+// GPS TRACKING
+// ============================================================
+function toggleLocate(){
+  if(tracking) stopTracking(); else startTracking();
+}
+function startTracking(){
+  if(!navigator.geolocation){ showToast('GPS not available'); return; }
+  tracking=true;
+  document.getElementById('locateBtn').classList.add('on');
+  document.getElementById('locateBtn').textContent='🔵';
+  setGps('searching','Searching…');
+  watchId=navigator.geolocation.watchPosition(onGps,onGpsErr,
+    {enableHighAccuracy:true,timeout:12000,maximumAge:1500});
+}
+function stopTracking(){
+  if(watchId!=null) navigator.geolocation.clearWatch(watchId);
+  watchId=null; tracking=false;
+  document.getElementById('locateBtn').classList.remove('on');
+  document.getElementById('locateBtn').textContent='📍';
+  setGps('','GPS off');
+}
+function onGps(pos){
+  const lat=pos.coords.latitude, lng=pos.coords.longitude, acc=pos.coords.accuracy;
+  setGps('active','±'+Math.round(acc)+'m');
+
+  const n=findNearest(lat,lng);
+  if(!n) return;
+
+  const WARNING_M=45;
+  if(n.dist>WARNING_M){
+    document.getElementById('offRoad').style.display='block';
+  } else {
+    document.getElementById('offRoad').style.display='none';
+  }
+  // Always snap regardless of distance — user acknowledged accuracy issues
+  setCurrentPosition(n);
+  map.panTo([n.projLat,n.projLng],{animate:true,duration:0.4});
+}
+function onGpsErr(e){
+  setGps('searching','GPS error');
+  showToast('GPS: '+e.message);
+}
+function setGps(cls,txt){
+  const el=document.getElementById('gpsChip');
+  el.className=cls;
+  document.getElementById('gpsText').textContent=txt;
+}
+
+// ============================================================
+// ROAD SELECTION (tap on map or from list)
+// ============================================================
+function selectRoad(ri, panToRoad){
+  curRoadIdx=ri; curSegIdx=0; curT=0;
+  const cs=roads[ri].geometry.coordinates;
+  curProjLat=cs[0][1]; curProjLng=cs[0][0];
+  curDistM=0;
+
+  moveSurv(curProjLat,curProjLng,ri);
+  renderAllRoads();
+  updatePanel();
+  openPanel();
+  if(panToRoad){
+    const lls=cs.map(c=>[c[1],c[0]]);
+    map.fitBounds(L.latLngBounds(lls).pad(0.12));
+  }
+}
+
+// ============================================================
+// PANEL
+// ============================================================
+function updatePanel(){
+  if(curRoadIdx===null) return;
+  const p=roads[curRoadIdx].properties;
+  const col=zoneColor(p.zone);
+  const badge=document.getElementById('pBadge');
+  badge.textContent=p.road_id; badge.style.background=col;
+  document.getElementById('pRoadName').textContent=p.road_name;
+  document.getElementById('pMeta').textContent=p.road_type+' · '+p.zone;
+  document.getElementById('pWidth').textContent=effectiveWidth(curRoadIdx,curDistM);
+  document.getElementById('pDist').textContent=Math.round(curDistM);
+  document.getElementById('pRemarks').textContent=p.remarks||'';
+  // Show "wrong road?" button whenever we have an active road
+  document.getElementById('wrongRoadBtn').style.display='';
+  updateLogDisplay();
+}
+function updateLogDisplay(){
+  if(curRoadIdx===null) return;
+  const rid=roads[curRoadIdx].properties.road_id;
+  const list=widthChanges.filter(w=>w.road_id===rid).sort((a,b)=>a.dist_m-b.dist_m);
+  const el=document.getElementById('logList');
+  if(list.length===0){
+    el.innerHTML='<div style="font-size:12px;color:#bbb;padding:6px 0">None recorded yet</div>';
+    return;
+  }
+  el.innerHTML=list.map(w=>`
+    <div class="log-item">
+      <div>
+        <div class="log-dist">${Math.round(w.dist_m)} m from start</div>
+        <div class="log-desc">${w.type==='confirm'?'✓ Confirmed at '+w.old_width_m+'m':(w.old_width_m+'m → '+w.new_width_m+'m'+(w.note?' · '+w.note:''))}</div>
+      </div>
+      <div class="log-width">${w.type==='confirm'?w.old_width_m:w.new_width_m} m</div>
+    </div>`).join('');
+}
+function openPanel() { document.getElementById('panel').classList.add('open'); panelOpen=true; }
+function closePanel(){ document.getElementById('panel').classList.remove('open'); panelOpen=false; }
+function togglePanel(){ panelOpen?closePanel():openPanel(); }
+
+// ============================================================
+// WIDTH ACTIONS
+// ============================================================
+function confirmWidth(){
+  if(curRoadIdx===null){ showToast('No road selected'); return; }
+  const p=roads[curRoadIdx].properties;
+  const w=effectiveWidth(curRoadIdx,curDistM);
+  widthChanges.push({
+    road_id:p.road_id, road_name:p.road_name, zone:p.zone,
+    lat:curProjLat, lng:curProjLng,
+    dist_m:Math.round(curDistM*10)/10,
+    old_width_m:w, new_width_m:w,
+    note:'Confirmed', timestamp:new Date().toISOString(), type:'confirm',
+    surveyor_name:surveyorName, surveyor_id:surveyorId
+  });
+  persist(); updateLogDisplay();
+  showToast('✓ Width '+w+'m confirmed at '+Math.round(curDistM)+'m');
+}
+
+function openWidthModal(){
+  if(curRoadIdx===null){ showToast('No road selected'); return; }
+  document.getElementById('newWidthInput').value=effectiveWidth(curRoadIdx,curDistM);
+  document.getElementById('noteInput').value='';
+  document.getElementById('modalDist').textContent=Math.round(curDistM);
+  document.getElementById('modalOverlay').classList.add('open');
+  setTimeout(()=>document.getElementById('newWidthInput').focus(),300);
+}
+function closeModal(ev){
+  if(!ev||ev.target===document.getElementById('modalOverlay'))
+    document.getElementById('modalOverlay').classList.remove('open');
+}
+
+function saveWidthChange(){
+  const wStr=document.getElementById('newWidthInput').value.trim();
+  const note=document.getElementById('noteInput').value.trim();
+  if(!wStr){ showToast('Enter a width value'); return; }
+  const newW=parseFloat(wStr);
+  if(isNaN(newW)||newW<=0){ showToast('Invalid width'); return; }
+
+  const p=roads[curRoadIdx].properties;
+  const oldW=effectiveWidth(curRoadIdx,curDistM);
+
+  // Insert new vertex at projected position (on-road, not raw GPS)
+  insertVertex(curRoadIdx, curSegIdx, curProjLat, curProjLng);
+  // New vertex is now at curSegIdx+1; advance pointer past it
+  curSegIdx=curSegIdx+1;
+  curT=0;
+  curDistM=distAlongRoad(curRoadIdx,curSegIdx,curT);
+
+  widthChanges.push({
+    road_id:p.road_id, road_name:p.road_name, zone:p.zone,
+    lat:curProjLat, lng:curProjLng,
+    dist_m:Math.round(curDistM*10)/10,
+    old_width_m:oldW, new_width_m:newW,
+    note, timestamp:new Date().toISOString(), type:'change',
+    surveyor_name:surveyorName, surveyor_id:surveyorId
+  });
+
+  renderAllRoads();   // Redraws road with new vertex
+  renderWcMarkers();
+  persist();
+  updatePanel();
+  closeModal();
+  showToast('📏 '+oldW+'m → '+newW+'m at '+Math.round(curDistM)+'m');
+}
+
+// ============================================================
+// ROAD LIST MODAL
+// ============================================================
+function openRoadSelect(){
+  document.getElementById('roadSelectOverlay').classList.add('open');
+  document.getElementById('roadSearch').value='';
+  renderRoadList('');
+  setTimeout(()=>document.getElementById('roadSearch').focus(),300);
+}
+function closeRoadSelect(ev){
+  if(!ev||ev.target===document.getElementById('roadSelectOverlay'))
+    document.getElementById('roadSelectOverlay').classList.remove('open');
+}
+function renderRoadList(q){
+  q=q.toLowerCase();
+  const filtered=roads.filter(r=>
+    !q||r.properties.road_name.toLowerCase().includes(q)||
+    r.properties.road_id.toLowerCase().includes(q)||
+    r.properties.zone.toLowerCase().includes(q)
+  );
+  document.getElementById('roadList').innerHTML=filtered.map(r=>{
+    const ri=roads.indexOf(r), p=r.properties, col=zoneColor(p.zone);
+    const changeCount=widthChanges.filter(w=>w.road_id===p.road_id).length;
+    return `<div class="rsi ${ri===curRoadIdx?'active':''}" onclick="pickRoad(${ri})">
+      <div>
+        <div class="rsi-name">${p.road_name}</div>
+        <div class="rsi-meta" style="color:${col}">${p.road_id} · ${p.zone}${changeCount?' · '+changeCount+' change'+(changeCount>1?'s':''):''}</div>
+      </div>
+      <div class="rsi-width" style="color:${col}">${p.width_m}m</div>
+    </div>`;
+  }).join('');
+}
+function pickRoad(ri){
+  selectRoad(ri,true);
+  closeRoadSelect();
+}
+
+
+// ============================================================
+// BUILDING DATA CAPTURE
+// ============================================================
+function bldSeg(btn, groupId){
+  document.querySelectorAll('#'+groupId+' .sb').forEach(b=>b.classList.remove('on'));
+  btn.classList.add('on');
+}
+function bldSegVal(groupId){
+  const on=document.querySelector('#'+groupId+' .sb.on');
+  return on ? on.textContent.trim() : '';
+}
+
+function openBuildingModal(){
+  if(curRoadIdx===null){ showToast('Select a road first'); return; }
+  document.getElementById('bldDist').textContent    = Math.round(curDistM);
+  document.getElementById('bldRoadName').textContent = roads[curRoadIdx].properties.road_name;
+  document.getElementById('bld-floors').value = '';
+  document.getElementById('bld-note').value   = '';
+  // Reset segments to defaults
+  ['sg-zside','sg-zgf','sg-zuf','sg-zst','sg-zco','sg-zro','sg-zsb'].forEach(id=>{
+    const btns=document.querySelectorAll('#'+id+' .sb');
+    btns.forEach((b,i)=>{ b.classList.toggle('on', i===0); });
+    // Condition default = Fair (index 1)
+    if(id==='sg-zco'){ btns.forEach((b,i)=>b.classList.toggle('on',i===1)); }
+  });
+  document.getElementById('bldOverlay').style.display='flex';
+}
+
+function closeBldModal(e){
+  if(e && e.target!==document.getElementById('bldOverlay')) return;
+  document.getElementById('bldOverlay').style.display='none';
+}
+
+function saveBldEntry(){
+  const p    = roads[curRoadIdx].properties;
+  const entry = {
+    road_id:        p.road_id,
+    road_name:      p.road_name,
+    zone:           p.zone,
+    dist_m:         Math.round(curDistM),
+    lat:            curProjLat  !== null ? +curProjLat.toFixed(7)  : null,
+    lng:            curProjLng  !== null ? +curProjLng.toFixed(7)  : null,
+    side:           bldSegVal('sg-zside'),
+    floors:         parseInt(document.getElementById('bld-floors').value)||null,
+    ground_floor:   bldSegVal('sg-zgf'),
+    upper_floor:    bldSegVal('sg-zuf'),
+    structure_type: bldSegVal('sg-zst'),
+    condition:      bldSegVal('sg-zco'),
+    roof_type:      bldSegVal('sg-zro'),
+    setback:        bldSegVal('sg-zsb'),
+    note:           document.getElementById('bld-note').value.trim(),
+    timestamp:      new Date().toISOString(),
+    surveyor_name:  surveyorName,
+    surveyor_id:    surveyorId
+  };
+  buildingData.push(entry);
+  localStorage.setItem('ks_bld', JSON.stringify(buildingData));
+
+  // Purple square marker on map
+  if(entry.lat && entry.lng){
+    const m=L.marker([entry.lat,entry.lng],{
+      icon:L.divIcon({html:'<div class="bld-dot"></div>',iconSize:[14,14],iconAnchor:[7,7],className:''})
+    }).addTo(map);
+    m.bindTooltip(`🏘 ${entry.road_id} @ ${entry.dist_m}m — ${entry.floors||'?'}F ${entry.ground_floor}/${entry.upper_floor}`,{sticky:true});
+    bldMarkers.push(m);
+  }
+
+  document.getElementById('bldOverlay').style.display='none';
+  showToast('🏘 Building saved — '+entry.dist_m+'m · '+( entry.floors||'?')+'F '+entry.ground_floor);
+}
+
+// ============================================================
+// EXPORT
+// ============================================================
+function exportData(){
+  const changeCount=widthChanges.filter(w=>w.type==='change').length;
+  if(changeCount===0 && !confirm('No width changes recorded yet. Export current GeoJSON?')) return;
+
+  // Build GeoJSON with inserted vertices + width_log
+  const fc={
+    type:'FeatureCollection',
+    features:roads.map(road=>{
+      const p=road.properties;
+      const log=widthChanges
+        .filter(w=>w.road_id===p.road_id&&w.type==='change')
+        .sort((a,b)=>a.dist_m-b.dist_m)
+        .map(w=>({dist_m:w.dist_m,old_width_m:w.old_width_m,new_width_m:w.new_width_m,note:w.note,timestamp:w.timestamp}));
+      return {
+        type:'Feature',
+        properties:{...p, width_log:log, survey_date:new Date().toISOString().slice(0,10), vertices:road.geometry.coordinates.length, surveyor_name:surveyorName, surveyor_id:surveyorId},
+        geometry:{type:'LineString',coordinates:road.geometry.coordinates}
+      };
+    })
+  };
+  download(JSON.stringify(fc,null,2),'ks_roads_width_updated.geojson','application/geo+json');
+
+  // Build CSV
+  if(widthChanges.length>0){
+    const hdr='road_id,road_name,zone,dist_m,old_width_m,new_width_m,type,note,lat,lng,timestamp,surveyor_name,surveyor_id';
+    const rows=widthChanges.map(w=>[
+      w.road_id,
+      '"'+w.road_name+'"',
+      w.zone||'',
+      w.dist_m,
+      w.old_width_m,
+      w.new_width_m||w.old_width_m,
+      w.type,
+      '"'+(w.note||'')+'"',
+      (w.lat||'').toFixed?w.lat.toFixed(7):'',
+      (w.lng||'').toFixed?w.lng.toFixed(7):'',
+      w.timestamp,
+      '"'+surveyorName+'"',
+      surveyorId
+    ].join(','));
+    download([hdr,...rows].join('\n'),'ks_width_changes.csv','text/csv');
+    // Building CSV
+  if(buildingData.length>0){
+    const bHdr='road_id,road_name,zone,dist_m,lat,lng,side,floors,ground_floor,upper_floor,structure_type,condition,roof_type,setback,note,timestamp,surveyor_name,surveyor_id';
+    const bRows=buildingData.map(b=>[
+      b.road_id,b.road_name,b.zone,b.dist_m,b.lat,b.lng,
+      b.side,b.floors||'',b.ground_floor,b.upper_floor,b.structure_type,
+      b.condition,b.roof_type,b.setback,
+      '"'+(b.note||'').replace(/"/g,'""')+'"',
+      b.timestamp,b.surveyor_name,b.surveyor_id
+    ].join(','));
+    const bBlob=new Blob([[bHdr,...bRows].join('\n')],{type:'text/csv'});
+    const bA=document.createElement('a'); bA.href=URL.createObjectURL(bBlob);
+    bA.download=(surveyorId||'KS')+'_buildings_'+ts+'.csv'; bA.click();
+  }
+  showToast('✓ Exported GeoJSON + CSV + Buildings ('+widthChanges.length+' width, '+buildingData.length+' buildings)');
+  } else {
+    showToast('✓ GeoJSON exported');
+  }
+}
+function download(content,filename,mime){
+  const a=Object.assign(document.createElement('a'),{
+    href:URL.createObjectURL(new Blob([content],{type:mime})),
+    download:filename
+  });
+  a.click();
+}
+
+// ============================================================
+// TOAST
+// ============================================================
+let _toastT=null;
+function showToast(msg){
+  const el=document.getElementById('toast');
+  el.textContent=msg; el.classList.add('show');
+  if(_toastT) clearTimeout(_toastT);
+  _toastT=setTimeout(()=>el.classList.remove('show'),3200);
+}
+
+// ============================================================
+// INIT
+// ============================================================
+restore();
+
+// Restore or show login
+(function(){
+  try {
+    const sv = localStorage.getItem('ks_surveyor');
+    if(sv){
+      const {name,id}=JSON.parse(sv);
+      surveyorName=name; surveyorId=id;
+      document.getElementById('loginOverlay').style.display='none';
+      document.getElementById('survChip').textContent=name;
+      document.getElementById('survChip').style.display='';
+      // Show returning surveyor greeting on login screen (won't be visible since hidden)
+      const rg=document.getElementById('returnGreeting');
+      if(rg){ rg.style.display=''; rg.textContent='Welcome back, '+name; }
+    }
+  } catch(e){}
+})();
+
+renderAllRoads();
+renderWcMarkers();
+
+// Restore building markers from localStorage
+buildingData.forEach(b=>{
+  if(!b.lat||!b.lng) return;
+  const m=L.marker([b.lat,b.lng],{
+    icon:L.divIcon({html:'<div class="bld-dot"></div>',iconSize:[14,14],iconAnchor:[7,7],className:''})
+  }).addTo(map);
+  m.bindTooltip(`🏘 ${b.road_id} @ ${b.dist_m}m — ${b.floors||'?'}F ${b.ground_floor}/${b.upper_floor}`,{sticky:true});
+  bldMarkers.push(m);
+});
+
+// Fit to road extent
+const allLL=roads.flatMap(r=>r.geometry.coordinates.map(c=>[c[1],c[0]]));
+if(allLL.length) map.fitBounds(L.latLngBounds(allLL).pad(0.06));
+
+showToast('📍 Tap Locate Me or tap a road to begin');
+</script>
+
+<!-- NEARBY ROADS OVERRIDE MODAL -->
+<div id="nearbyOverlay" onclick="closeNearbyModal(event)" style="
+  position:fixed;inset:0;z-index:2000;
+  background:rgba(0,0,0,0.55);display:none;align-items:flex-end;
+">
+  <div id="nearbyInner" onclick="event.stopPropagation()" style="
+    background:white;border-radius:20px 20px 0 0;width:100%;
+    max-height:72vh;overflow-y:auto;padding:20px 16px 36px;
+    animation:slideUp 0.28s cubic-bezier(0.4,0,0.2,1);
+  ">
+    <div style="display:flex;align-items:center;gap:10px;margin-bottom:4px">
+      <div style="font-size:16px;font-weight:800;color:#1a1a2e;flex:1">Select Correct Road</div>
+      <button onclick="closeNearbyModal()" style="background:none;border:none;font-size:20px;cursor:pointer;color:#999;padding:0">×</button>
+    </div>
+    <div id="nearbySubtitle" style="font-size:12px;color:#888;margin-bottom:14px"></div>
+
+    <!-- Current auto-snap info -->
+    <div id="nearbyCurrentBanner" style="
+      background:#FFF3E0;border-radius:10px;padding:10px 14px;margin-bottom:12px;
+      font-size:12px;color:#E65100;font-weight:600;display:none;
+    "></div>
+
+    <div id="nearbyList"></div>
+
+    <div style="margin-top:14px;padding-top:12px;border-top:1px solid #f0f0f0">
+      <div style="font-size:11px;color:#aaa;text-transform:uppercase;letter-spacing:0.5px;font-weight:700;margin-bottom:8px">All roads (search)</div>
+      <input type="text" id="nearbySearch" placeholder="Search all 62 roads by name or ID…"
+        style="width:100%;padding:10px 13px;border:1.5px solid #e0e0e0;border-radius:10px;font-size:14px;outline:none;font-family:inherit;margin-bottom:8px"
+        oninput="renderNearbySearch(this.value)">
+      <div id="nearbySearchList"></div>
+    </div>
+  </div>
+</div>
+
+</body>
+</html>
